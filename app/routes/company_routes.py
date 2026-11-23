@@ -325,6 +325,8 @@ def list_companies(
     industry: Optional[str] = None,
     industry_group: Optional[str] = None,
     status: Optional[str] = None,
+    has_employees: Optional[bool] = None,
+    has_revenue: Optional[bool] = None,
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(20, ge=1, le=100, description="Items per page"),
     user: User = Depends(require_feature_permission("companies", "view")),
@@ -336,6 +338,10 @@ def list_companies(
         query = query.filter(Company.industry == industry)
     if status:
         query = query.filter(Company.status == status)
+    if has_employees:
+        query = query.filter(Company.employees > 0)
+    if has_revenue:
+        query = query.filter(Company.revenue > 0)
     if industry_group:
         query = query.filter(Company.industry_group == industry_group)
     if search:
@@ -514,6 +520,14 @@ def update_company(
     company = _get_company_or_404(db, company_id, user)
 
     update_data = payload.model_dump(exclude_unset=True)
+
+    # Keep numeric fields non-null because CompanyResponse expects values.
+    # This also prevents an update payload containing null from reintroducing
+    # NULL values after existing database rows have been cleaned.
+    if "revenue" in update_data:
+        update_data["revenue"] = update_data["revenue"] if update_data["revenue"] is not None else 0
+    if "employees" in update_data:
+        update_data["employees"] = update_data["employees"] if update_data["employees"] is not None else 0
 
     if user.role == EXECUTIVE_ROLE and "owner_id" in update_data:
         if update_data["owner_id"] not in (user.id, None):

@@ -334,6 +334,7 @@ def list_contacts(
     company_id: Optional[int] = None,
     status: Optional[str] = None,
     industry_group: Optional[str] = None,
+    tile_filter: Optional[str] = Query(None, description="Contacts tile filter: email, company, or priority"),
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(20, ge=1, le=100, description="Items per page"),
     user: User = Depends(require_feature_permission("contacts", "view")),
@@ -358,19 +359,26 @@ def list_contacts(
             )
         )
 
-    # 1. Total count
-    total_items = query.count()
-    
-    # 2. Saara filtered data fetch karo (sorting ke liye)
+    # Apply tile filters before counting and pagination.
+    if tile_filter == "email":
+        query = query.filter(Contact.email.isnot(None), Contact.email != "")
+    elif tile_filter == "company":
+        query = query.filter(Contact.company_id.isnot(None))
+
+    # Fetch filtered records; priority tags are JSON and are filtered safely in Python.
     all_contacts = query.order_by(desc(Contact.created_at)).all()
 
-    # 3. Python sorting to push "priority" tags to the top
     def has_priority(c):
         if c.tags and isinstance(c.tags, list):
             return "priority" in [str(t).lower() for t in c.tags]
         return False
 
-    # Priority waale upar, baaki neeche
+    if tile_filter == "priority":
+        all_contacts = [c for c in all_contacts if has_priority(c)]
+
+    total_items = len(all_contacts)
+
+    # Preserve the existing priority-first ordering for all non-priority views.
     all_contacts.sort(key=lambda c: (0 if has_priority(c) else 1))
 
     # 4. Apply Pagination manually

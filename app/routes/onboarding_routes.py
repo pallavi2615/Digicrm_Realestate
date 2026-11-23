@@ -130,6 +130,30 @@ def save_step_1(payload: BusinessRegionSchema, db: Session = Depends(get_db), cu
         }
     }
 
+@router.get("/step-1")
+def get_step_1(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Return saved Step 1 data plus country-based autofill options."""
+    tenant = get_tenant_draft(db, current_user)
+    step1 = (tenant.launch_config or {}).get("step1")
+
+    country_data = None
+    if step1 and step1.get("country"):
+        country_data = db.query(CountryMaster).filter(
+            CountryMaster.name == step1["country"]
+        ).first()
+
+    return {
+        "saved": step1 is not None,
+        "data": step1 or {},
+        "autofilled": {
+            "currency": country_data.currency if country_data else None,
+            "timezones": (country_data.timezones or [country_data.timezone or "UTC"]) if country_data else [],
+            "languages": (country_data.languages or [country_data.language or "English"]) if country_data else [],
+            "phone_code": country_data.phone_code if country_data else None,
+            "date_format": (country_data.date_format or "DD/MM/YYYY") if country_data else None,
+        },
+    }
+
 
 @router.put("/step-2")
 def save_step_2(payload: IndustrySchema, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -177,6 +201,16 @@ def save_step_4(payload: BrandSchema, db: Session = Depends(get_db), current_use
     db.commit()
     return {"message": "Step 4 saved", "config": config}
 
+@router.get("/step-4")
+def get_step_4(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Return saved Step 4 (Brand) data so the form can be pre-filled."""
+    tenant = get_tenant_draft(db, current_user)
+    step4 = (tenant.launch_config or {}).get("step4") or {}
+
+    return {
+        "data": step4,
+        "is_saved": bool(step4),
+    }
 
 @router.put("/step-5")
 def save_step_5(payload: TeamAutomationSchema, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -187,6 +221,29 @@ def save_step_5(payload: TeamAutomationSchema, db: Session = Depends(get_db), cu
     db.commit()
     return {"message": "Step 5 saved", "config": config}
 
+@router.get("/my-branding")
+def get_my_branding(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Sidebar ke liye: logged-in user ke apne tenant ka workspace name + logo (koi bhi role)."""
+    default = {"workspace_name": None, "logo": None, "primary_color": None, "secondary_color": None}
+
+    # super_admin ka tenant_id None hota hai
+    if not current_user.tenant_id:
+        return default
+
+    tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    if not tenant:
+        return default
+
+    config = tenant.launch_config or {}
+    step1 = config.get("step1") or {}
+    step4 = config.get("step4") or {}
+
+    return {
+        "workspace_name": tenant.name or step1.get("workspace_name"),
+        "logo": step4.get("logo") or None,
+        "primary_color": step4.get("primary_color"),
+        "secondary_color": step4.get("secondary_color"),
+    }
 # app/api/v1/onboarding.py
 
 @router.post("/final-launch", response_model=LaunchWorkspaceResponse)

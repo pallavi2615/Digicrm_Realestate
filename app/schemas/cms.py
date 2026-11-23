@@ -1,9 +1,10 @@
+
 """Pydantic schemas for CMS."""
 
 from datetime import datetime
 from typing import Optional, Any, List
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ═══════════ PAGES ═══════════
@@ -52,6 +53,9 @@ class CmsPostCreate(BaseModel):
     og_image: Optional[str] = None
     seo_title: Optional[str] = None
     seo_description: Optional[str] = None
+    faqs: Optional[List[dict]] = []
+    seo_keywords: Optional[List[str]] = []
+    canonical_url: Optional[str] = None
     tags: Optional[List[str]] = []
     status: str = "draft"
     published_at: Optional[datetime] = None
@@ -67,6 +71,9 @@ class CmsPostUpdate(BaseModel):
     og_image: Optional[str] = None
     seo_title: Optional[str] = None
     seo_description: Optional[str] = None
+    faqs: Optional[List[dict]] = None
+    seo_keywords: Optional[List[str]] = None
+    canonical_url: Optional[str] = None
     tags: Optional[List[str]] = None
     status: Optional[str] = None
     published_at: Optional[datetime] = None
@@ -83,6 +90,9 @@ class CmsPostResponse(BaseModel):
     og_image: Optional[str] = None
     seo_title: Optional[str] = None
     seo_description: Optional[str] = None
+    faqs: Optional[List[dict]] = []
+    seo_keywords: Optional[List[str]] = []
+    canonical_url: Optional[str] = None
     tags: Optional[List[str]] = []
     status: str
     published_at: Optional[datetime] = None
@@ -222,5 +232,125 @@ class CmsSeoResponse(BaseModel):
     meta_pixel_id: Optional[str] = None
     robots_default: Optional[str] = None
     updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ═══════════ PAGE-LEVEL SEO ═══════════
+class CmsPageSeoCreate(BaseModel):
+    page_path: str
+    slug: str
+    page_category: Optional[str] = None
+
+    seo_title: str
+    meta_description: str
+    focus_keyword: Optional[str] = None
+    secondary_keywords: List[str] = Field(default_factory=list)
+
+    canonical_url: Optional[str] = None
+    robots_index: bool = True
+    robots_follow: bool = True
+
+    og_title: Optional[str] = None
+    og_description: Optional[str] = None
+    og_image: Optional[str] = None
+
+    twitter_title: Optional[str] = None
+    twitter_description: Optional[str] = None
+    twitter_image: Optional[str] = None
+
+    schema_type: Optional[str] = None
+    custom_schema: Optional[Any] = None
+
+    status: str = "draft"
+
+
+class CmsPageSeoUpdate(BaseModel):
+    page_path: Optional[str] = None
+    slug: Optional[str] = None
+    page_category: Optional[str] = None
+
+    seo_title: Optional[str] = None
+    meta_description: Optional[str] = None
+    focus_keyword: Optional[str] = None
+    secondary_keywords: Optional[List[str]] = None
+
+    canonical_url: Optional[str] = None
+    robots_index: Optional[bool] = None
+    robots_follow: Optional[bool] = None
+
+    og_title: Optional[str] = None
+    og_description: Optional[str] = None
+    og_image: Optional[str] = None
+
+    twitter_title: Optional[str] = None
+    twitter_description: Optional[str] = None
+    twitter_image: Optional[str] = None
+
+    schema_type: Optional[str] = None
+    custom_schema: Optional[Any] = None
+
+    status: Optional[str] = None
+
+
+class CmsPageSeoResponse(BaseModel):
+    id: UUID
+    page_path: str
+    slug: str
+    page_category: Optional[str] = None
+
+    seo_title: str
+    meta_description: str
+    focus_keyword: Optional[str] = None
+    secondary_keywords: List[str] = Field(default_factory=list)
+
+    canonical_url: Optional[str] = None
+    robots_index: bool
+    robots_follow: bool
+
+    og_title: Optional[str] = None
+    og_description: Optional[str] = None
+    og_image: Optional[str] = None
+
+    twitter_title: Optional[str] = None
+    twitter_description: Optional[str] = None
+    twitter_image: Optional[str] = None
+
+    schema_type: Optional[str] = None
+    custom_schema: Optional[Any] = None
+
+    status: str
+    created_by: Optional[int] = None
+    updated_by: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CmsPageSeoPublicResponse(BaseModel):
+    page_path: str
+    slug: str
+    page_category: Optional[str] = None
+
+    seo_title: str
+    meta_description: str
+    focus_keyword: Optional[str] = None
+    secondary_keywords: List[str] = Field(default_factory=list)
+
+    canonical_url: Optional[str] = None
+    robots_index: bool
+    robots_follow: bool
+
+    og_title: Optional[str] = None
+    og_description: Optional[str] = None
+    og_image: Optional[str] = None
+
+    twitter_title: Optional[str] = None
+    twitter_description: Optional[str] = None
+    twitter_image: Optional[str] = None
+
+    schema_type: Optional[str] = None
+    custom_schema: Optional[Any] = None
 
     model_config = ConfigDict(from_attributes=True)

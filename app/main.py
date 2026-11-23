@@ -1,3 +1,4 @@
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -39,6 +40,7 @@ from app.worker.automation_worker import (
 )
 from app.routes import audit_routes
 from app.routes import report_routes
+from app.routes import report_run_routes
 from app.routes import notification_routes
 from app.routes import landing_routes
 from app.routes import user_routes
@@ -54,7 +56,15 @@ from app.routes import lead_source_routes
 from app.routes import pack_routes
 from app.routes import proposal_event_routes
 from app.routes import cms_routes
-from app.models.cms import (CmsPage, CmsPost, CmsHomeSlide, CmsMenuItem, CmsCampaign, CmsSeoSettings) 
+from app.models.cms import (
+    CmsPage,
+    CmsPost,
+    CmsHomeSlide,
+    CmsMenuItem,
+    CmsCampaign,
+    CmsSeoSettings,
+    CmsMedia,
+)
 from app.routes import workspace_template_routes
 from app.models.workspace_template import WorkspaceTemplateLibrary
 from app.routes import payout_routes
@@ -139,6 +149,7 @@ app.include_router(meeting_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(ticket_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(automation_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(audit_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(report_run_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(report_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(notification_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(landing_routes.router, prefix=settings.API_V1_PREFIX)
@@ -228,6 +239,7 @@ def shutdown_event():
     if scheduler.running:
         scheduler.shutdown()
         logger.info(" Stopped SLA Breach Checker")
+
 
 def seed_defaults():
     db = SessionLocal()

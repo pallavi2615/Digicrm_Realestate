@@ -1,4 +1,5 @@
-# app/routes/reports_module_routes.py
+
+# app/routes/report_routes.py
 # ═══════════════════════════════════════════════════════════════════
 # Module 15 Routes — Saved Reports, Scheduled, Quota
 # (Dashboard routes REMOVED)
@@ -13,7 +14,7 @@ from typing import Optional, List
 from app.db.database import get_db
 from app.models.user import User
 from app.models.reports_module import SavedReport, ScheduledExport, ExportQuota
-from app.schemas.reports_module  import (
+from app.schemas.reports_module import (
     SavedReportCreate, SavedReportUpdate, SavedReportResponse,
     ScheduledExportCreate, ScheduledExportUpdate, ScheduledExportResponse,
     ExportQuotaResponse, ExportQuotaStatus,
@@ -22,19 +23,6 @@ from app.core.deps import get_current_user
 
 router = APIRouter(prefix="/reports-module", tags=["Reports Module"])
 EXPORT_DAILY_LIMIT = 100
-
-
-@router.get("/definitions")
-def get_report_definitions(db: Session = Depends(get_db)):
-    """
-    Frontend ko available report types ki list bhejta hai.
-    Abhi ke liye static list bhej rahe hain, aage chalke DB se laa sakte ho.
-    """
-    return [
-        {"key": "leads_report", "name": "Leads Report", "description": "Detailed report of all leads"},
-        {"key": "sales_report", "name": "Sales Report", "description": "Monthly sales performance"},
-        {"key": "pipeline_report", "name": "Pipeline Report", "description": "Deal pipeline analysis"}
-    ]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -47,13 +35,21 @@ def list_saved(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    q = db.query(SavedReport).filter(SavedReport.tenant_id == current_user.tenant_id)
+    q = db.query(SavedReport).filter(
+        SavedReport.tenant_id == current_user.tenant_id
+    )
+
     if include_shared:
-        q = q.filter((SavedReport.owner_id == current_user.id) | (SavedReport.is_shared == True))
+        q = q.filter(
+            (SavedReport.owner_id == current_user.id)
+            | (SavedReport.is_shared == True)
+        )
     else:
         q = q.filter(SavedReport.owner_id == current_user.id)
+
     if report_key:
         q = q.filter(SavedReport.report_key == report_key)
+
     return q.order_by(desc(SavedReport.created_at)).all()
 
 
@@ -66,9 +62,15 @@ def get_saved(
     r = db.query(SavedReport).filter(
         SavedReport.id == id,
         SavedReport.tenant_id == current_user.tenant_id,
+        (
+            (SavedReport.owner_id == current_user.id)
+            | (SavedReport.is_shared == True)
+        ),
     ).first()
+
     if not r:
         raise HTTPException(404, "Saved report not found")
+
     return r
 
 
@@ -83,9 +85,11 @@ def create_saved(
         owner_id=current_user.id,
         **payload.model_dump(),
     )
+
     db.add(r)
     db.commit()
     db.refresh(r)
+
     return r
 
 
@@ -101,12 +105,16 @@ def update_saved(
         SavedReport.tenant_id == current_user.tenant_id,
         SavedReport.owner_id == current_user.id,
     ).first()
+
     if not r:
         raise HTTPException(404, "Not found or not owned")
+
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(r, k, v)
+
     db.commit()
     db.refresh(r)
+
     return r
 
 
@@ -121,11 +129,15 @@ def delete_saved(
         SavedReport.tenant_id == current_user.tenant_id,
         SavedReport.owner_id == current_user.id,
     ).first()
+
     if not r:
         raise HTTPException(404, "Not found or not owned")
+
     db.delete(r)
     db.commit()
+
     return {"message": "Deleted", "id": id}
+
 
 # ═══════════════════════════════════════════════════════════════
 # SCHEDULED EXPORTS
@@ -140,8 +152,10 @@ def list_scheduled(
         ScheduledExport.tenant_id == current_user.tenant_id,
         ScheduledExport.owner_id == current_user.id,
     )
+
     if saved_report_id:
         q = q.filter(ScheduledExport.saved_report_id == saved_report_id)
+
     return q.order_by(desc(ScheduledExport.created_at)).all()
 
 
@@ -154,7 +168,12 @@ def create_scheduled(
     sr = db.query(SavedReport).filter(
         SavedReport.id == payload.saved_report_id,
         SavedReport.tenant_id == current_user.tenant_id,
+        (
+            (SavedReport.owner_id == current_user.id)
+            | (SavedReport.is_shared == True)
+        ),
     ).first()
+
     if not sr:
         raise HTTPException(404, "Saved report not found")
 
@@ -163,9 +182,11 @@ def create_scheduled(
         owner_id=current_user.id,
         **payload.model_dump(),
     )
+
     db.add(s)
     db.commit()
     db.refresh(s)
+
     return s
 
 
@@ -181,12 +202,16 @@ def update_scheduled(
         ScheduledExport.tenant_id == current_user.tenant_id,
         ScheduledExport.owner_id == current_user.id,
     ).first()
+
     if not s:
         raise HTTPException(404, "Not found")
+
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(s, k, v)
+
     db.commit()
     db.refresh(s)
+
     return s
 
 
@@ -201,35 +226,15 @@ def delete_scheduled(
         ScheduledExport.tenant_id == current_user.tenant_id,
         ScheduledExport.owner_id == current_user.id,
     ).first()
+
     if not s:
         raise HTTPException(404, "Not found")
+
     db.delete(s)
     db.commit()
+
     return {"message": "Deleted", "id": id}
 
-
-@router.post("/scheduled/{id}/run-now")
-def run_scheduled_now(
-    id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    s = db.query(ScheduledExport).filter(
-        ScheduledExport.id == id,
-        ScheduledExport.tenant_id == current_user.tenant_id,
-        ScheduledExport.owner_id == current_user.id,
-    ).first()
-    if not s:
-        raise HTTPException(404, "Not found")
-
-    s.last_run_at = datetime.now(timezone.utc)
-    db.commit()
-    return {
-        "status": "queued",
-        "scheduled_export_id": s.id,
-        "recipients": s.recipients,
-        "format": s.format,
-    }
 
 # ═══════════════════════════════════════════════════════════════
 # EXPORT QUOTA
@@ -244,13 +249,19 @@ def get_quota(
     current_user: User = Depends(get_current_user),
 ):
     today = _today_str()
+
     rec = db.query(ExportQuota).filter(
         ExportQuota.user_id == current_user.id,
         ExportQuota.date == today,
     ).first()
+
     used = rec.count if rec else 0
+
     now = datetime.now(timezone.utc)
-    tomorrow = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    tomorrow = (
+        now.replace(hour=0, minute=0, second=0, microsecond=0)
+        + timedelta(days=1)
+    )
 
     return ExportQuotaStatus(
         date=today,
@@ -267,10 +278,12 @@ def increment_quota(
     current_user: User = Depends(get_current_user),
 ):
     today = _today_str()
+
     rec = db.query(ExportQuota).filter(
         ExportQuota.user_id == current_user.id,
         ExportQuota.date == today,
     ).first()
+
     if not rec:
         rec = ExportQuota(
             tenant_id=current_user.tenant_id,
@@ -281,10 +294,16 @@ def increment_quota(
         db.add(rec)
     else:
         if rec.count >= EXPORT_DAILY_LIMIT:
-            raise HTTPException(429, f"Daily export limit reached ({EXPORT_DAILY_LIMIT}/day)")
+            raise HTTPException(
+                429,
+                f"Daily export limit reached ({EXPORT_DAILY_LIMIT}/day)",
+            )
+
         rec.count += 1
+
     db.commit()
     db.refresh(rec)
+
     return {
         "used": rec.count,
         "limit": EXPORT_DAILY_LIMIT,

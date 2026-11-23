@@ -21,10 +21,6 @@ from app.core.constants import (
 )
 
 
-# ════════════════════════════════════════════════════════════
-# HELPERS
-# ════════════════════════════════════════════════════════════
-
 def _team_user_ids(db: Session, manager: User) -> list[int]:
     """Return user IDs managed by this manager + themselves."""
     conditions = [User.id == manager.id]
@@ -59,10 +55,6 @@ def _owner_column(Model, owner_field: str):
     return getattr(Model, owner_field)
 
 
-# ════════════════════════════════════════════════════════════
-# UNIVERSAL SCOPING (use for every module)
-# ════════════════════════════════════════════════════════════
-
 def scope_query(
     query: Query,
     user: User,
@@ -72,11 +64,7 @@ def scope_query(
     """
     Generic scoping for any model that has:
         - tenant_id
-        - <owner_field>  (assigned_to | owner_id | created_by)
-
-    Usage:
-        query = db.query(Company)
-        query = scope_query(query, user, db, owner_field="owner_id")
+        - <owner_field> (assigned_to | owner_id | created_by)
     """
     Model = _entity(query)
 
@@ -94,10 +82,7 @@ def scope_query(
         OwnerCol = _owner_column(Model, owner_field)
         return query.filter(
             Model.tenant_id == user.tenant_id,
-            or_(
-                OwnerCol.in_(team_ids),
-                OwnerCol.is_(None),
-            ),
+            or_(OwnerCol.in_(team_ids), OwnerCol.is_(None)),
         )
 
     if user.role == EXECUTIVE_ROLE:
@@ -116,9 +101,7 @@ def ensure_can_view(
     db: Session,
     owner_field: str = "assigned_to",
 ) -> None:
-    """
-    Raise 404 if the current user cannot see this specific row.
-    """
+    """Raise 404 if the current user cannot see this specific row."""
     if user.role == SUPER_ADMIN_ROLE:
         return
     if instance.tenant_id != user.tenant_id:
@@ -130,9 +113,7 @@ def ensure_can_view(
     owner_id = getattr(instance, owner_field, None)
 
     if user.role == MANAGER_ROLE:
-        if owner_id is None:
-            return
-        if owner_id == user.id:
+        if owner_id is None or owner_id == user.id:
             return
         target = db.query(User).filter(User.id == owner_id).first()
         if target and (
@@ -150,10 +131,6 @@ def ensure_can_view(
     raise HTTPException(403, f"Unknown role: {user.role}")
 
 
-# ════════════════════════════════════════════════════════════
-# LEAD-SPECIFIC (kept for backward compatibility)
-# ════════════════════════════════════════════════════════════
-
 def scope_leads(query: Query, user: User, db: Session) -> Query:
     return scope_query(query, user, db, owner_field="assigned_to")
 
@@ -161,10 +138,6 @@ def scope_leads(query: Query, user: User, db: Session) -> Query:
 def ensure_can_view_lead(user: User, lead, db: Session) -> None:
     return ensure_can_view(user, lead, db, owner_field="assigned_to")
 
-
-# ════════════════════════════════════════════════════════════
-# USER-SPECIFIC
-# ════════════════════════════════════════════════════════════
 
 def scope_users(query: Query, user: User, db: Session) -> Query:
     Model = _entity(query)

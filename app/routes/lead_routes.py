@@ -1,6 +1,7 @@
 # from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 # from sqlalchemy.orm import Session
-# from sqlalchemy import desc
+# from sqlalchemy import desc, func
+from sqlalchemy.exc import IntegrityError
 # from typing import Optional, List, Dict, Any
 # from fastapi.responses import StreamingResponse
 # import csv
@@ -10,7 +11,7 @@
 # import pandas as pd
 # import math
 # from io import StringIO
-# from datetime import datetime, timezone
+# from datetime import datetime, date, timezone
 # from decimal import Decimal
 
 # from app.db.database import get_db
@@ -559,7 +560,7 @@
 # # ════════════════════════════════════════════════════════════
 # # ⭐ 360° VIEW — MUST come BEFORE /{lead_id} route
 # # ════════════════════════════════════════════════════════════
-# @router.get("/{lead_id}/360")
+# @router.get("/{lead_id:int}/360")
 # def get_lead_360(
 #     lead_id: int,
 #     user: User = Depends(require_feature_permission("leads", "view")),
@@ -864,7 +865,7 @@
 # # ════════════════════════════════════════════════════════════
 # # UPDATE (UPDATED: Assignee Name & Phone)
 # # ════════════════════════════════════════════════════════════
-# @router.put("/{lead_id}", response_model=LeadResponse)
+# @router.put("/{lead_id:int}", response_model=LeadResponse)
 # def update_lead(
 #     lead_id: int,
 #     payload: LeadUpdate,
@@ -934,7 +935,7 @@
 # # ════════════════════════════════════════════════════════════
 # # PATCH STATUS — AUTO FOLLOW-UP ON CALL STATUSES (UPDATED)
 # # ════════════════════════════════════════════════════════════
-# @router.patch("/{lead_id}/status", response_model=LeadResponse)
+# @router.patch("/{lead_id:int}/status", response_model=LeadResponse)
 # def update_lead_status(
 #     lead_id: int,
 #     payload: LeadStatusUpdate,
@@ -1006,7 +1007,7 @@
 # # ════════════════════════════════════════════════════════════
 # # DELETE
 # # ════════════════════════════════════════════════════════════
-# @router.delete("/{lead_id}", status_code=204)
+# @router.delete("/{lead_id:int}", status_code=204)
 # def delete_lead(
 #     lead_id: int,
 #     request: Request,
@@ -1080,7 +1081,8 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, func
+from sqlalchemy.exc import IntegrityError
 from typing import Optional, List, Dict, Any
 from fastapi.responses import StreamingResponse
 import csv
@@ -1090,7 +1092,7 @@ import logging
 import pandas as pd
 import math
 from io import StringIO
-from datetime import datetime, timezone
+from datetime import datetime, date, timezone
 from decimal import Decimal
 
 from app.db.database import get_db
@@ -1107,6 +1109,7 @@ from app.services.audit_service import AuditService
 from app.services.notification_service import NotificationService
 from app.services.lead_service import auto_assign_lead, bulk_auto_assign_leads
 from app.models.user import User
+from app.models.tenant import Tenant
 from app.models.lead import Lead
 from app.models.company import Company
 from app.models.contact import Contact
@@ -1417,19 +1420,41 @@ def export_leads(
     if format == "csv":
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow([
-            "id", "name", "email", "phone", "company_name",
-            "status", "priority", "estimated_value", "source",
-            "message", "created_at",
-        ])
+        export_columns = [
+            "id", "name", "email", "phone", "company_name", "designation",
+            "website", "industry", "country", "city", "message",
+            "contact_person", "source", "status", "priority", "industry_group",
+            "estimated_value", "expected_close_date", "company_id", "contact_id",
+            "assigned_to", "score", "custom_fields", "created_at", "updated_at",
+        ]
+        writer.writerow(export_columns)
         for lead in leads:
             writer.writerow([
-                lead.id, lead.name or "", lead.email or "",
-                lead.phone or "", lead.company_name or "", lead.status or "",
+                lead.id,
+                lead.name or "",
+                lead.email or "",
+                lead.phone or "",
+                lead.company_name or "",
+                lead.designation or "",
+                lead.website or "",
+                lead.industry or "",
+                lead.country or "",
+                lead.city or "",
+                lead.message or "",
+                lead.contact_person or "",
+                lead.source or "",
+                lead.status or "",
                 lead.priority or "",
-                float(lead.estimated_value) if lead.estimated_value else 0,
-                lead.source or "", lead.message or "",
+                lead.industry_group or "",
+                float(lead.estimated_value) if lead.estimated_value is not None else 0,
+                lead.expected_close_date.isoformat() if lead.expected_close_date else "",
+                lead.company_id or "",
+                lead.contact_id or "",
+                lead.assigned_to or "",
+                lead.score if lead.score is not None else 0,
+                json.dumps(lead.custom_fields or {}, ensure_ascii=False),
                 lead.created_at.isoformat() if lead.created_at else "",
+                lead.updated_at.isoformat() if lead.updated_at else "",
             ])
         output.seek(0)
         filename = f"leads_export{date_suffix}_{timestamp}.csv"
@@ -1441,13 +1466,31 @@ def export_leads(
 
     data = [
         {
-            "id": lead.id, "name": lead.name, "email": lead.email,
-            "phone": lead.phone, "company_name": lead.company_name,
-            "status": lead.status, "priority": lead.priority,
-            "estimated_value": float(lead.estimated_value) if lead.estimated_value else 0,
-            "source": lead.source, "message": lead.message,
-            "custom_fields": lead.custom_fields,
+            "id": lead.id,
+            "name": lead.name,
+            "email": lead.email,
+            "phone": lead.phone,
+            "company_name": lead.company_name,
+            "designation": lead.designation,
+            "website": lead.website,
+            "industry": lead.industry,
+            "country": lead.country,
+            "city": lead.city,
+            "message": lead.message,
+            "contact_person": lead.contact_person,
+            "source": lead.source,
+            "status": lead.status,
+            "priority": lead.priority,
+            "industry_group": lead.industry_group,
+            "estimated_value": float(lead.estimated_value) if lead.estimated_value is not None else 0,
+            "expected_close_date": lead.expected_close_date.isoformat() if lead.expected_close_date else None,
+            "company_id": lead.company_id,
+            "contact_id": lead.contact_id,
+            "assigned_to": lead.assigned_to,
+            "score": lead.score if lead.score is not None else 0,
+            "custom_fields": lead.custom_fields or {},
             "created_at": lead.created_at.isoformat() if lead.created_at else None,
+            "updated_at": lead.updated_at.isoformat() if lead.updated_at else None,
         }
         for lead in leads
     ]
@@ -1460,131 +1503,346 @@ def export_leads(
 
 
 # ════════════════════════════════════════════════════════════
-# IMPORT (CSV) — AUTO-ASSIGN ENABLED
+# IMPORT — CSV / JSON / EXCEL WITH TENANT-SAFE VALIDATION
 # ════════════════════════════════════════════════════════════
+IMPORT_MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+IMPORT_COLUMNS = {
+    "name", "email", "phone", "company", "company_name", "designation",
+    "website", "industry", "country", "city", "message", "contact_person",
+    "source", "status", "priority", "industry_group", "estimated_value",
+    "expected_close_date", "company_id", "contact_id", "assigned_to",
+    "score", "custom_fields",
+}
+
+
+def _normalize_import_value(value):
+    """Normalize CSV/Excel values without turning valid zero/False into None."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        return value if value else None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return value
+
+
+def _parse_import_date(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if hasattr(value, "to_pydatetime"):
+        value = value.to_pydatetime()
+        if isinstance(value, datetime):
+            return value.date()
+    raw = str(value).strip()
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError as exc:
+        raise ValueError("expected_close_date must use YYYY-MM-DD") from exc
+
+
+def _parse_import_integer(value, field_name):
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value))
+        if not number.is_finite() or number != number.to_integral_value():
+            raise ValueError
+        return int(number)
+    except Exception as exc:
+        raise ValueError(f"{field_name} must be a whole number") from exc
+
+
+def _parse_import_decimal(value):
+    if value is None or value == "":
+        return Decimal("0")
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+        if not number.is_finite():
+            raise ValueError
+        return number
+    except Exception as exc:
+        raise ValueError("estimated_value must be a valid number") from exc
+
+
+def _load_lead_import_rows(filename: str, content: bytes):
+    extension = (filename or "").lower().rsplit(".", 1)[-1]
+
+    if extension == "csv":
+        try:
+            decoded = content.decode("utf-8-sig")
+            reader = csv.DictReader(StringIO(decoded))
+            if not reader.fieldnames:
+                raise HTTPException(400, "CSV file must contain a header row")
+            rows = []
+            for raw_row in reader:
+                if not raw_row or not any(_normalize_import_value(v) is not None for v in raw_row.values()):
+                    continue
+                normalized = {}
+                for key, value in raw_row.items():
+                    if key is None:
+                        continue
+                    normalized[str(key).strip().lower()] = _normalize_import_value(value)
+                rows.append(normalized)
+            return rows
+        except UnicodeDecodeError as exc:
+            raise HTTPException(400, "CSV file must be UTF-8 encoded") from exc
+        except csv.Error as exc:
+            raise HTTPException(400, f"Invalid CSV file: {exc}") from exc
+
+    if extension == "json":
+        try:
+            payload = json.loads(content.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(400, "Invalid JSON file. Upload a valid JSON export or a JSON array of leads.") from exc
+        if isinstance(payload, dict):
+            payload = payload.get("leads")
+        if not isinstance(payload, list):
+            raise HTTPException(400, "JSON import must be an array of lead objects or an object containing a 'leads' array")
+        if any(not isinstance(row, dict) for row in payload):
+            raise HTTPException(400, "Every item in the JSON import must be an object")
+        return [
+            {str(key).strip().lower(): _normalize_import_value(value) for key, value in row.items()}
+            for row in payload
+        ]
+
+    if extension in ("xls", "xlsx"):
+        try:
+            dataframe = pd.read_excel(io.BytesIO(content))
+            dataframe = dataframe.where(pd.notnull(dataframe), None)
+            rows = dataframe.to_dict(orient="records")
+            return [
+                {str(key).strip().lower(): _normalize_import_value(value) for key, value in row.items()}
+                for row in rows
+            ]
+        except Exception as exc:
+            raise HTTPException(400, f"Invalid Excel file: {exc}") from exc
+
+    raise HTTPException(400, "Unsupported file type. Upload CSV, JSON, XLS or XLSX")
+
+
+@router.get("/import/sample")
+def download_lead_import_sample(
+    user: User = Depends(require_feature_permission("leads", "create")),
+):
+    """Download a CSV template containing the supported import columns."""
+    output = io.StringIO()
+    writer = csv.writer(output)
+    columns = [
+        "name", "email", "phone", "company_name", "designation", "website",
+        "industry", "country", "city", "message", "contact_person", "source",
+        "status", "priority", "industry_group", "estimated_value",
+        "expected_close_date", "company_id", "contact_id", "assigned_to",
+        "score", "custom_fields",
+    ]
+    writer.writerow(columns)
+    writer.writerow([
+        "Alex Morgan", "alex.morgan@example.com", "9876543210",
+        "Example Technologies", "Operations Manager", "https://example.com",
+        "Technology", "India", "Noida", "Interested in a product demo",
+        "Alex Morgan", "website", "new", "medium", "Technology", "50000.00",
+        "2026-12-31", "", "", "", "75", "{}",
+    ])
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=leads_import_sample.csv"},
+    )
+
+
 @router.post("/import", response_model=LeadImportResult)
 async def import_leads(
     file: UploadFile = File(...),
+    current_user: User = Depends(require_feature_permission("leads", "create")),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
     tenant_id = current_user.tenant_id
     if not tenant_id:
         raise HTTPException(400, "User has no tenant")
 
-    content = await file.read()
-    if file.filename.endswith(".csv"):
-        try:
-            decoded = content.decode("utf-8-sig")
-            reader = list(csv.DictReader(StringIO(decoded)))
-        except Exception as e:
-            raise HTTPException(400, f"Invalid CSV file: {str(e)}")
-    elif file.filename.endswith((".xls", ".xlsx")):
-        try:
-            df = pd.read_excel(io.BytesIO(content))
-            df = df.where(pd.notnull(df), None)
-            reader = df.to_dict(orient="records")
-        except Exception as e:
-            raise HTTPException(400, f"Invalid Excel file: {str(e)}")
-    else:
-        raise HTTPException(400, "Only CSV and Excel files are supported")
-    
-    LEAD_COLUMNS = {
-        "name", "email", "phone", "company_name", "designation", "website",
-        "industry", "country", "city", "message", "contact_person",
-        "source", "status", "priority", "industry_group",
-        "estimated_value", "expected_close_date",
-        "company_id", "contact_id", "assigned_to",
-        "score", "custom_fields",
-    }
+    content = await file.read(IMPORT_MAX_FILE_SIZE + 1)
+    if not content:
+        raise HTTPException(400, "The uploaded file is empty")
+    if len(content) > IMPORT_MAX_FILE_SIZE:
+        raise HTTPException(413, "Import file is too large. Maximum allowed size is 10 MB")
 
-    total_rows = imported = failed = 0
+    reader = _load_lead_import_rows(file.filename or "", content)
+    if not reader:
+        raise HTTPException(400, "The uploaded file contains no lead rows")
+
+    total_rows = len(reader)
+    imported = 0
+    failed = 0
     errors: List[str] = []
     created_leads: List[Lead] = []
+    seen_emails = set()
 
     for idx, row in enumerate(reader, start=2):
-        total_rows += 1
         try:
             cleaned = {
-                k: (v.strip() if isinstance(v, str) and v.strip() != "" else None)
-                for k, v in row.items()
+                str(key).strip().lower(): _normalize_import_value(value)
+                for key, value in row.items()
+                if key is not None
             }
-            cleaned = {k: v for k, v in cleaned.items() if k in LEAD_COLUMNS}
+            cleaned = {key: value for key, value in cleaned.items() if key in IMPORT_COLUMNS}
 
-            if cleaned.get("custom_fields"):
-                try:
-                    cleaned["custom_fields"] = json.loads(cleaned["custom_fields"])
-                except (json.JSONDecodeError, TypeError):
-                    cleaned["custom_fields"] = {}
+            # Accept the frontend's `company` field while storing the model's company_name.
+            if cleaned.get("company_name") is None and cleaned.get("company") is not None:
+                cleaned["company_name"] = cleaned["company"]
+            cleaned.pop("company", None)
 
-            if cleaned.get("expected_close_date"):
-                try:
-                    cleaned["expected_close_date"] = datetime.strptime(
-                        str(cleaned["expected_close_date"]), "%Y-%m-%d"
-                    ).date()
-                except (ValueError, TypeError):
-                    cleaned["expected_close_date"] = None
+            # These fields are returned for display only and are not writable lead columns.
+            email_value = cleaned.get("email")
+            if email_value is None:
+                raise ValueError("email is required")
 
-            if cleaned.get("estimated_value") is not None:
-                try:
-                    cleaned["estimated_value"] = Decimal(str(cleaned["estimated_value"]))
-                except (ValueError, TypeError):
-                    cleaned["estimated_value"] = Decimal("0")
-
-            for f in ("assigned_to", "company_id", "contact_id", "score"):
-                if cleaned.get(f) is not None:
+            if cleaned.get("custom_fields") is not None:
+                custom_fields = cleaned["custom_fields"]
+                if isinstance(custom_fields, str):
                     try:
-                        cleaned[f] = int(cleaned[f])
-                    except (ValueError, TypeError):
-                        cleaned[f] = None
+                        custom_fields = json.loads(custom_fields)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError("custom_fields must contain valid JSON") from exc
+                if not isinstance(custom_fields, dict):
+                    raise ValueError("custom_fields must be a JSON object")
+                cleaned["custom_fields"] = custom_fields
 
-            lead_in = LeadCreate(**cleaned)
+            cleaned["expected_close_date"] = _parse_import_date(cleaned.get("expected_close_date"))
+            cleaned["estimated_value"] = _parse_import_decimal(cleaned.get("estimated_value"))
+            for field_name in ("assigned_to", "company_id", "contact_id", "score"):
+                cleaned[field_name] = _parse_import_integer(cleaned.get(field_name), field_name)
 
+            status_value = cleaned.get("status")
+            if status_value is None:
+                status_value = "new"
+            status_value = str(status_value).strip()
+            if not status_value or len(status_value) > 50:
+                raise ValueError("status must contain between 1 and 50 characters")
+
+            lead_in = LeadCreate(**{
+                key: value for key, value in cleaned.items()
+                if key in {
+                    "name", "email", "phone", "company_name", "designation", "website",
+                    "industry", "country", "city", "message", "source", "priority",
+                    "estimated_value", "expected_close_date", "assigned_to", "company_id",
+                    "contact_id", "industry_group", "custom_fields",
+                }
+            })
+
+            email_key = str(lead_in.email).strip().lower()
+            if email_key in seen_emails:
+                raise ValueError("duplicate email in this import file")
+            existing_email = db.query(Lead.id).filter(func.lower(Lead.email) == email_key).first()
+            if existing_email:
+                raise ValueError("a lead with this email already exists")
+
+            assigned_to = lead_in.assigned_to
             if current_user.role == EXECUTIVE_ROLE:
-                lead_in.assigned_to = current_user.id
+                assigned_to = current_user.id
+            elif assigned_to is not None:
+                target = db.query(User).filter(
+                    User.id == assigned_to,
+                    User.tenant_id == tenant_id,
+                ).first()
+                if not target:
+                    raise ValueError("assigned_to must reference a user in your tenant")
+                if current_user.role == MANAGER_ROLE and not (
+                    target.invited_by == current_user.id
+                    or getattr(target, "manager_id", None) == current_user.id
+                    or target.id == current_user.id
+                ):
+                    raise ValueError("You can only assign leads to your team")
 
-            manual_assigned_to = lead_in.assigned_to
+            if lead_in.company_id is not None and not db.query(Company.id).filter(
+                Company.id == lead_in.company_id,
+                Company.tenant_id == tenant_id,
+            ).first():
+                raise ValueError("company_id must reference a company in your tenant")
+
+            if lead_in.contact_id is not None and not db.query(Contact.id).filter(
+                Contact.id == lead_in.contact_id,
+                Contact.tenant_id == tenant_id,
+            ).first():
+                raise ValueError("contact_id must reference a contact in your tenant")
+
+            lead = Lead(
+                tenant_id=tenant_id,
+                name=lead_in.name,
+                email=str(lead_in.email),
+                phone=lead_in.phone,
+                company_name=lead_in.company_name,
+                designation=lead_in.designation,
+                website=lead_in.website,
+                industry=lead_in.industry,
+                country=lead_in.country,
+                city=lead_in.city,
+                message=lead_in.message,
+                contact_person=cleaned.get("contact_person"),
+                source=lead_in.source or "manual",
+                status=status_value,
+                priority=lead_in.priority or "medium",
+                industry_group=lead_in.industry_group,
+                estimated_value=lead_in.estimated_value or Decimal("0"),
+                expected_close_date=lead_in.expected_close_date,
+                company_id=lead_in.company_id,
+                contact_id=lead_in.contact_id,
+                assigned_to=assigned_to,
+                score=cleaned.get("score") if cleaned.get("score") is not None else 0,
+                custom_fields=lead_in.custom_fields or {},
+            )
 
             nested = db.begin_nested()
             try:
-                lead_data = lead_in.model_dump(exclude_none=True)
-                lead_data.pop("assigned_to", None)
-
-                lead = Lead(
-                    **lead_data,
-                    tenant_id=tenant_id,
-                    status="new",
-                    score=0,
-                    assigned_to=manual_assigned_to,
-                )
                 db.add(lead)
                 db.flush()
                 nested.commit()
-                imported += 1
-                created_leads.append(lead)
+            except IntegrityError as exc:
+                nested.rollback()
+                raise ValueError("could not save this lead; check duplicate email and linked record IDs") from exc
             except Exception:
                 nested.rollback()
                 raise
 
-        except Exception as e:
-            failed += 1
-            errors.append(f"Row {idx}: {str(e)}")
-            continue
+            imported += 1
+            created_leads.append(lead)
+            seen_emails.add(email_key)
 
-    unassigned = [l for l in created_leads if not l.assigned_to]
+        except Exception as exc:
+            failed += 1
+            message = str(exc).strip() or "invalid row"
+            errors.append(f"Row {idx}: {message}")
+
+    # Preserve the existing tenant auto-assignment behavior for unassigned imported leads.
+    unassigned = [lead for lead in created_leads if not lead.assigned_to]
     if unassigned:
-        assigned_count = bulk_auto_assign_leads(db, unassigned)
-        logger.info(f"Bulk auto-assigned {assigned_count} leads from import (tenant {tenant_id})")
+        try:
+            assigned_count = bulk_auto_assign_leads(db, unassigned)
+            logger.info(
+                "Bulk auto-assigned %s imported leads for tenant %s",
+                assigned_count,
+                tenant_id,
+            )
+        except Exception:
+            logger.exception("Bulk auto-assignment failed for imported leads (tenant %s)", tenant_id)
 
     try:
         db.commit()
-    except Exception as e:
+    except Exception:
         db.rollback()
+        logger.exception("Lead import commit failed for tenant %s", tenant_id)
         return LeadImportResult(
             total_rows=total_rows,
             imported=0,
             failed=total_rows,
-            errors=[f"Commit failed: {str(e)}"],
+            errors=["Import could not be committed. No imported rows were saved."],
         )
 
     return LeadImportResult(
@@ -1670,7 +1928,7 @@ def create_lead(
 # ════════════════════════════════════════════════════════════
 # ⭐ 360° VIEW — MUST come BEFORE /{lead_id} route
 # ════════════════════════════════════════════════════════════
-@router.get("/{lead_id}/360")
+@router.get("/{lead_id:int}/360")
 def get_lead_360(
     lead_id: int,
     user: User = Depends(require_feature_permission("leads", "view")),
@@ -1944,12 +2202,96 @@ def get_lead_360(
         "timeline": timeline,
         "stats": stats,
     }
+# ════════════════════════════════════════════════════════════
+# LEAD STATUS LABELS — TENANT-SPECIFIC CUSTOM NAMES
+# ════════════════════════════════════════════════════════════
+
+DEFAULT_LEAD_STATUS_LABELS = {
+    "new": "New",
+    "attempt_to_call": "Attempt to Call",
+    "call_again": "Call Again",
+    "contacted": "Contacted",
+    "qualified": "Qualified",
+    "proposal_sent": "Proposal Sent",
+    "won": "Won",
+    "lost": "Lost",
+}
+
+
+@router.get("/status-labels")
+def get_lead_status_labels(
+    user: User = Depends(require_feature_permission("leads", "view")),
+    db: Session = Depends(get_db),
+):
+    if not user.tenant_id:
+        raise HTTPException(status_code=400, detail="Tenant not found for this user")
+
+    tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    settings = dict(tenant.settings or {})
+    saved_labels = settings.get("lead_status_labels") or {}
+
+    labels = {
+        key: saved_labels.get(key, default)
+        for key, default in DEFAULT_LEAD_STATUS_LABELS.items()
+    }
+
+    return {"labels": labels}
+
+
+@router.put("/status-labels")
+def update_lead_status_label(
+    payload: Dict[str, Any],
+    user: User = Depends(require_feature_permission("leads", "edit")),
+    db: Session = Depends(get_db),
+):
+    if not user.tenant_id:
+        raise HTTPException(status_code=400, detail="Tenant not found for this user")
+
+    tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    status_key = str(payload.get("status", "")).strip()
+    new_label = str(payload.get("label", "")).strip()
+
+    if status_key not in DEFAULT_LEAD_STATUS_LABELS:
+        raise HTTPException(status_code=400, detail="Invalid lead status")
+
+    if not new_label:
+        raise HTTPException(status_code=400, detail="Status name cannot be empty")
+
+    if len(new_label) > 40:
+        raise HTTPException(status_code=400, detail="Status name cannot exceed 40 characters")
+
+    settings = dict(tenant.settings or {})
+    labels = dict(settings.get("lead_status_labels") or {})
+
+    labels[status_key] = new_label
+    settings["lead_status_labels"] = labels
+
+    tenant.settings = settings
+
+    db.commit()
+    db.refresh(tenant)
+
+    return {"labels": {
+        key: labels.get(key, default)
+        for key, default in DEFAULT_LEAD_STATUS_LABELS.items()
+    }}
 
 
 # ════════════════════════════════════════════════════════════
 # GET SINGLE (UPDATED: Assignee Name & Phone)
 # ════════════════════════════════════════════════════════════
-@router.get("/{lead_id}", response_model=LeadResponse)
+# ════════════════════════════════════════════════════════════
+# GET SINGLE (UPDATED: Assignee Name & Phone)
+# ════════════════════════════════════════════════════════════
+@router.get("/{lead_id:int}", response_model=LeadResponse)
 def get_lead(
     lead_id: int,
     user: User = Depends(require_feature_permission("leads", "view")),
@@ -1966,7 +2308,7 @@ def get_lead(
 # ════════════════════════════════════════════════════════════
 # UPDATE (UPDATED: Auto-create Loan if Won)
 # ════════════════════════════════════════════════════════════
-@router.put("/{lead_id}", response_model=LeadResponse)
+@router.put("/{lead_id:int}", response_model=LeadResponse)
 def update_lead(
     lead_id: int,
     payload: LeadUpdate,
@@ -2038,7 +2380,7 @@ def update_lead(
 # ════════════════════════════════════════════════════════════
 # PATCH STATUS — AUTO FOLLOW-UP + AUTO-CREATE LOAN
 # ════════════════════════════════════════════════════════════
-@router.patch("/{lead_id}/status", response_model=LeadResponse)
+@router.patch("/{lead_id:int}/status", response_model=LeadResponse)
 def update_lead_status(
     lead_id: int,
     payload: LeadStatusUpdate,
@@ -2112,7 +2454,7 @@ def update_lead_status(
 # ════════════════════════════════════════════════════════════
 # DELETE
 # ════════════════════════════════════════════════════════════
-@router.delete("/{lead_id}", status_code=204)
+@router.delete("/{lead_id:int}", status_code=204)
 def delete_lead(
     lead_id: int,
     request: Request,

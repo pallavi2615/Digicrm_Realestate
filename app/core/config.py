@@ -48,6 +48,7 @@
 # settings = Settings()
 
 
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import List
 
@@ -65,26 +66,26 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # ⭐ Single comma-separated string (NOT tuple)
-    # CORS_ORIGINS: str = (
-    #     "http://localhost:8080,"
-    #     "http://localhost:8081,"
-    #     "http://localhost:5173,"
-    #     "http://127.0.0.1:8080,"
-    #     "http://127.0.0.1:8081,"
-    #     "http://127.0.0.1:5173,"
-    #     "http://192.168.0.106:5173"      # ⭐ LAN frontend
-    #     "http://192.168.1.79:8000,"         # ⭐ LAN backend
-    #     "http://192.168.0.106:8000"
-    #     "http://192.168.0.102:5173"
-    #     "http://192.168.0.108:5174"
-    #     "https://tucking-reborn-dislodge.ngrok-free.dev"  # ⭐ ngrok (if used)
-    # )
+    # CORS origins (comma-separated string)
+    # Values from .env override this default.
     CORS_ORIGINS: str = (
-           "*"
-        )
-    FRONTEND_URL: str = "http://localhost:8080,http://localhost:5173","http://192.168.0.106:5173","http://192.168.0.108:5173", "http://192.168.0.117:5173"
-    WEBHOOK_BASE_URL: str = "http://localhost:8000/webhook,http://localhost:5173/webhook"
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173"
+    )
+
+    # Frontend URLs (comma-separated string)
+    FRONTEND_URL: str = (
+        "http://localhost:8080,"
+        "http://localhost:5173,"
+        "http://192.168.0.106:5173,"
+        "http://192.168.0.108:5173,"
+        "http://192.168.0.117:5173"
+    )
+
+    WEBHOOK_BASE_URL: str = (
+        "http://localhost:8000/webhook,"
+        "http://localhost:5173/webhook"
+    )
 
     # SMTP
     SMTP_HOST: str = "smtp.gmail.com"
@@ -105,15 +106,33 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> List[str]:
         """Parse comma-separated CORS_ORIGINS into a list."""
         if isinstance(self.CORS_ORIGINS, (list, tuple)):
-            # safety — if someone passes a list/tuple
-            return [str(o).strip() for o in self.CORS_ORIGINS if str(o).strip()]
-        return [o.strip() for o in str(self.CORS_ORIGINS).split(",") if o.strip()]
+            return [
+                str(origin).strip().rstrip("/")
+                for origin in self.CORS_ORIGINS
+                if str(origin).strip()
+            ]
+
+        return [
+            origin.strip().rstrip("/")
+            for origin in str(self.CORS_ORIGINS).split(",")
+            if origin.strip()
+        ]
 
     @property
     def frontend_url_list(self) -> List[str]:
+        """Parse comma-separated FRONTEND_URL into a list."""
         if isinstance(self.FRONTEND_URL, (list, tuple)):
-            return [str(u).strip() for u in self.FRONTEND_URL if str(u).strip()]
-        return [u.strip() for u in str(self.FRONTEND_URL).split(",") if u.strip()]
+            return [
+                str(url).strip().rstrip("/")
+                for url in self.FRONTEND_URL
+                if str(url).strip()
+            ]
+
+        return [
+            url.strip().rstrip("/")
+            for url in str(self.FRONTEND_URL).split(",")
+            if url.strip()
+        ]
 
     model_config = SettingsConfigDict(
         env_file=".env",

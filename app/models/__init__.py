@@ -1,3 +1,4 @@
+
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.audit_log import AuditLog
@@ -30,7 +31,7 @@ from app.models.payment import PaymentEntry, BankAccount
 from app.models.lead_source import LeadChannel, LeadCampaign, LeadConversion, Affiliate
 from app.models.pack import PackConfig
 from app.models.proposal_event import ProposalEvent 
-from app.models.cms import CmsPage, CmsPost, CmsHomeSlide, CmsMenuItem, CmsCampaign, CmsSeoSettings
+from app.models.cms import CmsPage, CmsPost, CmsHomeSlide, CmsMenuItem, CmsCampaign, CmsSeoSettings, CmsPageSeo
 from app.models.workspace_template import WorkspaceTemplateLibrary
 from app.models.brand import BrandAccount, CreatorProfile, BrandCampaign, CampaignApplication, BrandDeal, DealDeliverable, DealComment, DealInvoice, CreatorBrief
 from app.models.education import (
@@ -107,6 +108,7 @@ __all__ = [
     "CmsHomeSlide", 
     "CmsMenuItem", 
     "CmsSeoSettings",
+    "CmsPageSeo",
     "CmsCampaign", 
     "WorkspaceTemplateLibrary",
     "BrandAccount", 

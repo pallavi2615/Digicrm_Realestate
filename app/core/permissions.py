@@ -16,10 +16,6 @@ from app.core.constants import (
 from app.models.user import User
 
 
-# ==========================================
-# 1. BASIC ROLE CHECKS
-# ==========================================
-
 def require_super_admin(
     user: User = Depends(get_current_user),
 ) -> User:
@@ -43,15 +39,6 @@ def require_role(*allowed_roles: str):
         return user
     return checker
 
-
-# ==========================================
-# 2. FEATURE MATRIX (From the UI Screenshot)
-# ==========================================
-# Pattern:
-#   - super_admin  : full access (view, create, edit, delete)
-#   - admin        : full access (view, create, edit, delete)
-#   - manager      : NO delete (view, create, edit only)
-#   - executive    : NO delete (view, create, edit only)
 
 FEATURE_MATRIX = {
     "dashboard": {
@@ -103,60 +90,47 @@ FEATURE_MATRIX = {
         EXECUTIVE_ROLE:   ["view", "create", "edit"],
     },
     "cashflow": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "manager":         ["view"],                    # View only
-        "sales_executive": [],                          # No access
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "manager": ["view"],
+        "sales_executive": [],
     },
-    # ── NEW: Payments & Ledger ──────────────────
     "payments": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "sales_manager":   ["view"],
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "sales_manager": ["view"],
         "sales_executive": [],
     },
-
-    # ── NEW: Payout Accounts ────────────────────
     "payout-accounts": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "sales_manager":   ["view"],
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "sales_manager": ["view"],
         "sales_executive": [],
     },
-
-    # ── NEW: Payout History ─────────────────────
     "payout-history": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "sales_manager":   ["view"],
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "sales_manager": ["view"],
         "sales_executive": ["view"],
     },
-
-    # ── NEW: Billing ────────────────────────────
     "billing": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "sales_manager":   [],
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "sales_manager": [],
         "sales_executive": [],
     },
-
-    # ── NEW: Partner Payouts ────────────────────
     "partner": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "sales_manager":   ["view"],
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "sales_manager": ["view"],
         "sales_executive": ["view"],
     },
-
-    # ── NEW: Affiliates ─────────────────────────
     "affiliates": {
-        "super_admin":     ["view", "create", "edit", "delete"],
-        "admin":           ["view", "create", "edit", "delete"],
-        "sales_manager":   ["view"],
+        "super_admin": ["view", "create", "edit", "delete"],
+        "admin": ["view", "create", "edit", "delete"],
+        "sales_manager": ["view"],
         "sales_executive": ["view"],
     },
-
-
 }
 
 
@@ -181,49 +155,36 @@ def require_feature_permission(module: str, action: str):
         return user
     return checker
 
-# ════════════════════════════════════════════════════════════════════
-# MODULE 15 — Reports / Dashboards permissions
-# ════════════════════════════════════════════════════════════════════
 
 FEATURE_MATRIX.update({
     "reports": {
-        SUPER_ADMIN_ROLE:     ["view", "create", "edit", "delete", "export", "share"],
-        ADMIN_ROLE:           ["view", "create", "edit", "delete", "export", "share"],
-        MANAGER_ROLE:         ["view", "create", "edit", "export"],
-        EXECUTIVE_ROLE:       ["view", "create", "edit", "export"],
-        # SALES_MANAGER_ROLE:   ["view", "export"],
-        # SALES_EXECUTIVE_ROLE: ["view"],
+        SUPER_ADMIN_ROLE: ["view", "create", "edit", "delete", "export", "share"],
+        ADMIN_ROLE: ["view", "create", "edit", "delete", "export", "share"],
+        MANAGER_ROLE: ["view", "create", "edit", "export"],
+        EXECUTIVE_ROLE: ["view", "create", "edit", "export"],
     },
     "dashboards": {
-        SUPER_ADMIN_ROLE:     ["view", "create", "edit", "delete", "share"],
-        ADMIN_ROLE:           ["view", "create", "edit", "delete", "share"],
-        MANAGER_ROLE:         ["view", "create", "edit"],
-        EXECUTIVE_ROLE:       ["view", "create", "edit"],
-        # SALES_MANAGER_ROLE:   ["view"],
-        # SALES_EXECUTIVE_ROLE: ["view"],
+        SUPER_ADMIN_ROLE: ["view", "create", "edit", "delete", "share"],
+        ADMIN_ROLE: ["view", "create", "edit", "delete", "share"],
+        MANAGER_ROLE: ["view", "create", "edit"],
+        EXECUTIVE_ROLE: ["view", "create", "edit"],
     },
-    # Per-format export gates
     "report_exports": {
-        SUPER_ADMIN_ROLE:     ["csv", "xlsx", "pdf"],
-        ADMIN_ROLE:           ["csv", "xlsx", "pdf"],
-        MANAGER_ROLE:         ["csv", "xlsx"],
-        EXECUTIVE_ROLE:       ["csv"],
-        # SALES_MANAGER_ROLE:   ["csv"],
-        # SALES_EXECUTIVE_ROLE: [],
+        SUPER_ADMIN_ROLE: ["csv", "xlsx", "pdf"],
+        ADMIN_ROLE: ["csv", "xlsx", "pdf"],
+        MANAGER_ROLE: ["csv", "xlsx"],
+        EXECUTIVE_ROLE: ["csv"],
     },
 })
 
 
 def require_report_view():
-    """Any role with `view` on reports module."""
     return require_feature_permission("reports", "view")
 
 
 def require_report_admin():
-    """Only super_admin / admin can manage saved reports globally."""
     return require_role(SUPER_ADMIN_ROLE, ADMIN_ROLE)
 
 
 def require_export_permission(fmt: str):
-    """Checks per-format export permission (csv/xlsx/pdf)."""
     return require_feature_permission("report_exports", fmt)
