@@ -5,6 +5,7 @@ from app.db.database import Base
 
 class DealStageHistory(Base):
     __tablename__ = "deal_stage_history"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id          = Column(Integer, primary_key=True, index=True)
     tenant_id   = Column(Integer, ForeignKey("tenants.id"), index=True)

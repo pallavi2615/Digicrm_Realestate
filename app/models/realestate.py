@@ -49,6 +49,7 @@ class ReProject(Base):
     """A real estate development project containing multiple units."""
 
     __tablename__ = "re_projects"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -89,6 +90,7 @@ class ReProperty(Base):
     """An individual unit or standalone listing."""
 
     __tablename__ = "re_properties"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -147,6 +149,7 @@ class ReClient(Base):
     """A lead or buyer record."""
 
     __tablename__ = "re_clients"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -209,6 +212,7 @@ class ReDeal(Base):
     """A sales opportunity linking a client to a property."""
 
     __tablename__ = "re_deals"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -272,6 +276,7 @@ class ReSiteVisit(Base):
     """A scheduled or completed property tour for a client."""
 
     __tablename__ = "re_site_visits"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -316,6 +321,7 @@ class ReFollowup(Base):
     """A scheduled task against a lead, such as a call or message."""
 
     __tablename__ = "re_followups"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -343,6 +349,7 @@ class RePaymentSchedule(Base):
     """A milestone payment attached to a deal."""
 
     __tablename__ = "re_payment_schedule"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -381,6 +388,7 @@ class ReDocument(Base):
     """A document attached to a deal (KYC, agreement, NOC, etc.)."""
 
     __tablename__ = "re_documents"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -411,6 +419,7 @@ class ReNegotiation(Base):
     """A discount negotiation on a deal requiring approval."""
 
     __tablename__ = "re_negotiations"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -443,6 +452,7 @@ class ReLoan(Base):
     """A home loan application linked to a deal."""
 
     __tablename__ = "re_loans"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -470,6 +480,7 @@ class ReChannelPartner(Base):
     """An external partner who refers buyers and earns a commission."""
 
     __tablename__ = "re_channel_partners"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -498,6 +509,7 @@ class ReCommission(Base):
     """A commission payable to a channel partner for a booked deal."""
 
     __tablename__ = "re_commissions"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -525,6 +537,7 @@ class ReAssignmentRule(Base):
     """A rule used to route new leads to the correct team or agent."""
 
     __tablename__ = "re_assignment_rules"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)

@@ -26,6 +26,7 @@ IT_TICKET_STATUSES = ["open", "in_progress", "blocked", "resolved", "closed"]
 
 class ITTicket(Base):
     __tablename__ = "it_tickets"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
 

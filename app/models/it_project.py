@@ -35,6 +35,7 @@ IT_PROJECT_STAGES = [
 
 class ITProject(Base):
     __tablename__ = "it_projects"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
 

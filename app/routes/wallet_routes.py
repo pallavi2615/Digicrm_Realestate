@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import Optional, List
+from datetime import datetime
 
 from app.db.database import get_db
 from app.core.deps import get_current_user
@@ -19,6 +20,7 @@ from app.schemas.wallet import (
     TopupRequest, SpendRequest, WalletSummary, PlatformBalanceOut,
 )
 from app.services import wallet_service
+from app.services.bharat_verify_client import bharat_verify_client 
 
 router = APIRouter(prefix="/wallet", tags=["Wallet"])
 
@@ -140,22 +142,41 @@ def spend_wallet(
     return txn
 
 
+
 # ════════════════════════════════════════════════════════════
-# PLATFORM BALANCE (BharatEVerify sync)
+# PLATFORM BALANCE (BharatEVerify sync — Dynamic JWT)
 # ════════════════════════════════════════════════════════════
 @router.get("/platform-balance", response_model=PlatformBalanceOut)
 def platform_balance(
     user: User = Depends(require_role(SA_CONST)),
     db: Session = Depends(get_db),
 ):
-    settings = db.query(SystemSettings).first()
-    if not settings:
-        settings = SystemSettings(id=1, bharat_verify_balance=0)
-        db.add(settings)
+    settings_row = db.query(SystemSettings).first()
+    if not settings_row:
+        settings_row = SystemSettings(id=1, bharat_verify_balance=0)
+        db.add(settings_row)
         db.commit()
-        db.refresh(settings)
+        db.refresh(settings_row)
+
+    try:
+        # ⭐ API call karo aur result check karo
+        result = bharat_verify_client.get_wallet_balance()
+        
+        # Agar API successful hai (yaani timeout/403 nahi aaya), toh DB update karo
+        if result.get("success"):
+            settings_row.bharat_verify_balance = result["balance"]
+            settings_row.bharat_verify_last_synced_at = datetime.utcnow()
+            db.commit()
+            db.refresh(settings_row)
+        else:
+            import logging
+            logging.getLogger(__name__).warning(f"Sync failed: {result.get('message')}")
+
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).error(f"BharatEVerify sync error: {e}")
 
     return PlatformBalanceOut(
-        balance=float(settings.bharat_verify_balance or 0),
-        last_synced_at=settings.bharat_verify_last_synced_at,
+        balance=float(settings_row.bharat_verify_balance or 0),
+        last_synced_at=settings_row.bharat_verify_last_synced_at,
     )

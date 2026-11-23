@@ -15,6 +15,7 @@ import uuid
 # ============================================================
 class EducationSetup(Base):
     __tablename__ = "education_setups"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -56,6 +57,7 @@ class EducationSetup(Base):
 # ============================================================
 class EduBranch(Base):
     __tablename__ = "edu_branches"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -80,6 +82,7 @@ class EduBranch(Base):
 # ============================================================
 class EduCourse(Base):
     __tablename__ = "edu_courses"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -105,6 +108,7 @@ class EduCourse(Base):
 # ============================================================
 class EduBatch(Base):
     __tablename__ = "edu_batches"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)

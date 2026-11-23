@@ -69,6 +69,7 @@ from app.routes import workspace_template_routes
 from app.models.workspace_template import WorkspaceTemplateLibrary
 from app.routes import payout_routes
 from app.routes import brand_routes
+from app.routes import verification_settings_routes
 from app.routes import education_routes
 from app.routes import realestate_routes
 from app.routes import re_buyer_routes
@@ -89,9 +90,11 @@ from app.worker.schedule_reminder import (
     stop_schedule_reminder_worker,
 )
 from app.routes import tenant_document_routes 
+from app.routes import status_label_routes
 from apscheduler.schedulers.background import BackgroundScheduler
 from app.tasks.sla_tasks import check_sla_breaches_background
 from app.routes import tenant_module_routes
+from app.routes import role_routes
 from app.routes import launch_routes
 from app.routes import (
     fintech_commission_routes,
@@ -100,7 +103,7 @@ from app.routes import (
     fintech_lender_routes,
     fintech_loan_routes,
 )
-
+from app.routes import b2c_integration_routes
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +128,12 @@ app.add_middleware(
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
-Base.metadata.create_all(bind=engine)
+# Only create tables that are NOT marked with skip_create
+tables_to_create = [
+    t for t in Base.metadata.sorted_tables
+    if not t.info.get("skip_create", False)
+]
+Base.metadata.create_all(bind=engine, tables=tables_to_create)
 
 # Routes
 app.include_router(auth_routes.router, prefix=settings.API_V1_PREFIX)
@@ -151,6 +159,7 @@ app.include_router(automation_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(audit_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(report_run_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(report_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(report_run_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(notification_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(landing_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(user_routes.router, prefix=settings.API_V1_PREFIX)
@@ -183,11 +192,16 @@ app.include_router(lead_schedule_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(tenant_document_routes.router, prefix="/api/v1")
 app.include_router(tenant_module_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(launch_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(role_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(fintech_commission_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
 app.include_router(fintech_kyc_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
 app.include_router(fintech_lender_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
 app.include_router(fintech_loan_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
 app.include_router(fintech_credit_checks_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
+app.include_router(status_label_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
+app.include_router(verification_settings_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(b2c_integration_routes.router, prefix=settings.API_V1_PREFIX)
+
 
 # Public webhook (no /api/v1 prefix)
 app.include_router(webhook_routes.router)                    
@@ -195,7 +209,7 @@ app.include_router(webhook_routes.router)
 
 @app.get("/", tags=["Health"])
 def root():
-    return {"status": "ok", "app": settings.APP_NAME, "env": settings.APP_ENV}
+    return {"status": "ok sandeep", "app": settings.APP_NAME, "env": settings.APP_ENV}
 
 
 @app.get("/health", tags=["Health"])

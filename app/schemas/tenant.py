@@ -174,6 +174,7 @@ class TenantResponse(BaseModel):
     industry: Optional[str] = None
     business_type: Optional[str] = None
     currency: Optional[str] = None
+    country: Optional[str] = None
     timezone: Optional[str] = None
     language: Optional[str] = None
     enabled_modules: List[str] = []

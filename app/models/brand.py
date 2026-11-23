@@ -15,6 +15,7 @@ import uuid
 # ============================================================
 class BrandAccount(Base):
     __tablename__ = "brand_accounts"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
@@ -36,6 +37,7 @@ class BrandAccount(Base):
 # ============================================================
 class CreatorProfile(Base):
     __tablename__ = "creator_profiles"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -64,6 +66,7 @@ class CreatorProfile(Base):
 # ============================================================
 class BrandCampaign(Base):
     __tablename__ = "brand_campaigns"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -117,6 +120,7 @@ class CampaignApplication(Base):
 
     __table_args__ = (
         UniqueConstraint("campaign_id", "creator_id", name="uq_campaign_creator"),
+        {"info": {"skip_create": True}},
     )
 
 
@@ -125,6 +129,7 @@ class CampaignApplication(Base):
 # ============================================================
 class BrandDeal(Base):
     __tablename__ = "brand_deals"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
@@ -162,6 +167,7 @@ class BrandDeal(Base):
 # ============================================================
 class DealDeliverable(Base):
     __tablename__ = "deal_deliverables"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     deal_id = Column(Integer, ForeignKey("brand_deals.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -196,6 +202,7 @@ class DealDeliverable(Base):
 # ============================================================
 class DealComment(Base):
     __tablename__ = "deal_comments"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     deal_id = Column(Integer, ForeignKey("brand_deals.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -217,6 +224,7 @@ class DealComment(Base):
 # ============================================================
 class DealInvoice(Base):
     __tablename__ = "deal_invoices"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     deal_id = Column(Integer, ForeignKey("brand_deals.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -238,6 +246,7 @@ class DealInvoice(Base):
 # ============================================================
 class CreatorBrief(Base):
     __tablename__ = "creator_briefs"
+    __table_args__ = {"info": {"skip_create": True}}
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)

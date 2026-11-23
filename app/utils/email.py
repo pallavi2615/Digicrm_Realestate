@@ -98,7 +98,7 @@ def send_welcome_email(to_email: str, user_name: str, company_name: str) -> bool
             <p>Your company, <strong>{company_name}</strong>, has been successfully onboarded.</p>
             <p>You can now log in to your dashboard to manage leads, proposals, and webhooks.</p>
             <p style="text-align: center; margin: 30px 0;">
-                <a href="{settings.FRONTEND_URL}/login"
+                <a href="{settings.EMAIL_URL}/login"
                 style="background: #4F46E5; color: white; padding: 12px 30px;
                         text-decoration: none; border-radius: 6px; display: inline-block;">
                     Go to Dashboard
@@ -122,6 +122,7 @@ def send_tenant_welcome_with_credentials(
     Send welcome email to newly onboarded tenant admin with credentials.
     """
     if not login_url:
+        # login_url = "https://app.digicrmai.com/auth"
         login_url = f"{settings.FRONTEND_URL}/auth"
 
     subject = f"Welcome to DigiCRM — Your {tenant_name} Workspace is Ready"

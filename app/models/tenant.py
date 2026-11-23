@@ -19,7 +19,7 @@ class Tenant(Base):
     is_onboarded = Column(Boolean, default=False, nullable=False)
     industry = Column(String, nullable=True)
     business_type = Column(String, nullable=True)
-    currency = Column(String, default="USD")
+    # currency = Column(String, default="USD")
     timezone = Column(String, default="UTC")
     language = Column(String, default="English")
     enabled_modules = Column(JSON, default=list)
@@ -48,3 +48,4 @@ class Tenant(Base):
     
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    base_currency = Column(String(3), default="GBP", nullable=False, server_default="GBP")

@@ -522,6 +522,8 @@ from app.models.user import User
 from app.models.lead import Lead
 from app.models.proposal import Proposal
 from app.models.audit_log import AuditLog
+from app.models.fintech import Lender, LoanApplication, LoanStage
+from sqlalchemy import func
 from app.models.task import Task
 from app.models.tenant import Tenant
 from app.models.industry import Industry
@@ -1189,3 +1191,164 @@ def get_industry_dashboard(
         "industry": key,
         "message": "No industry dashboard configured",
     }
+
+# ════════════════════════════════════════════════════════════
+# TOP LENDERS — NEW ENDPOINT (fixes 404)
+# ════════════════════════════════════════════════════════════
+
+@router.get("/top-lenders")
+def get_top_lenders(
+    limit: int = Query(5, ge=1, le=20),
+    days: Optional[int] = Query(30, ge=1, le=365),
+    country: Optional[str] = Query(None),
+    loan_type: Optional[str] = Query(None),
+    user: User = Depends(require_feature_permission("dashboard", "view")),
+    db: Session = Depends(get_db),
+):
+    """Top lenders by disbursed amount."""
+    cutoff = datetime.utcnow() - timedelta(days=days or 30)
+    
+    q = db.query(
+        Lender.id,
+        Lender.name,
+        func.coalesce(func.sum(LoanApplication.disbursed_amount), 0).label("disbursed"),
+        func.count(LoanApplication.id).label("deal_count"),
+    ).join(
+        LoanApplication, LoanApplication.lender_id == Lender.id, isouter=True
+    ).filter(
+        Lender.tenant_id == user.tenant_id,
+        LoanApplication.stage == LoanStage.DISBURSED,
+        LoanApplication.disbursed_at >= cutoff,
+    )
+    
+    if loan_type and loan_type != "all":
+        q = q.filter(LoanApplication.loan_type == loan_type)
+    
+    rows = q.group_by(Lender.id, Lender.name).order_by(func.sum(LoanApplication.disbursed_amount).desc()).limit(limit).all()
+    
+    total = sum(float(r.disbursed or 0) for r in rows) or 1.0
+    
+    return [
+        {
+            "id": r.id,
+            "name": r.name,
+            "value": float(r.disbursed or 0),
+            "deals": int(r.deal_count or 0),
+            "percent": round(float(r.disbursed or 0) / total * 100, 2),
+        }
+        for r in rows
+    ]
+
+
+# ════════════════════════════════════════════════════════════
+# LOAN TYPES — NEW ENDPOINT (fixes 404)
+# ════════════════════════════════════════════════════════════
+@router.get("/loan-types")
+def get_loan_types(
+    days: Optional[int] = Query(30, ge=1, le=365),
+    country: Optional[str] = Query(None),
+    user: User = Depends(require_feature_permission("dashboard", "view")),
+    db: Session = Depends(get_db),
+):
+    """Distribution of loan types by disbursed amount."""
+    cutoff = datetime.utcnow() - timedelta(days=days or 30)
+    
+    q = db.query(
+        LoanApplication.loan_type,
+        func.count(LoanApplication.id).label("count"),
+        func.coalesce(func.sum(LoanApplication.disbursed_amount), 0).label("amount"),
+    ).filter(
+        LoanApplication.tenant_id == user.tenant_id,
+        LoanApplication.disbursed_at >= cutoff,
+    )
+    
+    rows = q.group_by(LoanApplication.loan_type).order_by(func.sum(LoanApplication.disbursed_amount).desc()).all()
+    
+    return [
+        {
+            "name": r.loan_type or "Other",
+            "value": float(r.amount or 0),
+            "count": int(r.count or 0),
+        }
+        for r in rows
+    ]
+
+
+# ════════════════════════════════════════════════════════════
+# RECENT APPLICATIONS — NEW ENDPOINT (fixes 404)
+# ════════════════════════════════════════════════════════════
+@router.get("/recent-applications")
+def get_recent_applications(
+    limit: int = Query(5, ge=1, le=50),
+    days: Optional[int] = Query(30, ge=1, le=365),
+    country: Optional[str] = Query(None),
+    loan_type: Optional[str] = Query(None),
+    user: User = Depends(require_feature_permission("dashboard", "view")),
+    db: Session = Depends(get_db),
+):
+    """Most recent loan applications."""
+    cutoff = datetime.utcnow() - timedelta(days=days or 30)
+    
+    q = db.query(LoanApplication).filter(
+        LoanApplication.tenant_id == user.tenant_id,
+        LoanApplication.created_at >= cutoff,
+    )
+    
+    if loan_type and loan_type != "all":
+        q = q.filter(LoanApplication.loan_type == loan_type)
+    
+    rows = q.order_by(desc(LoanApplication.created_at)).limit(limit).all()
+    
+    # Lender names map
+    lender_ids = [r.lender_id for r in rows if r.lender_id]
+    lenders_map = {}
+    if lender_ids:
+        for l in db.query(Lender.id, Lender.name).filter(Lender.id.in_(lender_ids)).all():
+            lenders_map[l.id] = l.name
+    
+    return [
+        {
+            "id": r.application_number or f"APP-{r.id}",
+            "applicant": r.applicant_name or "—",
+            "loan_type": r.loan_type or "—",
+            "amount": float(r.loan_amount or 0),
+            "lender": lenders_map.get(r.lender_id, "—"),
+            "status": r.stage.value if r.stage else "—",
+            "agent": "—",  # can join User table if needed
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+# ════════════════════════════════════════════════════════════
+# TASKS — NEW ENDPOINT (fixes 404)
+# ════════════════════════════════════════════════════════════
+@router.get("/tasks")
+def get_dashboard_tasks(
+    limit: int = Query(5, ge=1, le=50),
+    days: Optional[int] = Query(30, ge=1, le=365),
+    user: User = Depends(require_feature_permission("dashboard", "view")),
+    db: Session = Depends(get_db),
+):
+    """Today's and upcoming tasks for the current user."""
+    # Scope tasks to current user (or their tenant)
+    q = db.query(Task).filter(
+        Task.assigned_to == user.id,
+        Task.status != "completed",
+    )
+    
+    # Overdue + today + upcoming
+    rows = q.order_by(Task.due_date.asc()).limit(limit).all()
+    
+    return [
+        {
+            "id": t.id,
+            "title": t.title or t.description or "Task",
+            "badge": t.priority if hasattr(t, "priority") else None,
+            "due": t.due_date.isoformat() if t.due_date else None,
+            "done": t.status == "completed",
+        }
+        for t in rows
+    ]

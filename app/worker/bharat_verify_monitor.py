@@ -15,31 +15,46 @@ logger = logging.getLogger(__name__)
 scheduler = BackgroundScheduler()
 
 
+# def check_bharat_verify_balance():
+#     try:
+#         balance = bharat_verify_client.get_wallet_balance()
+
+#         db = SessionLocal()
+#         try:
+#             settings = db.query(SystemSettings).first()
+#             if not settings:
+#                 settings = SystemSettings(id=1)
+#                 db.add(settings)
+
+#             settings.bharat_verify_balance = balance
+#             settings.bharat_verify_last_synced_at = datetime.utcnow()
+
+#             if balance < 5000:
+#                 logger.warning(f"⚠️ BharatEVerify balance LOW: ₹{balance}")
+
+#             db.commit()
+#             logger.info(f"✅ BharatEVerify balance synced: ₹{balance}")
+#         finally:
+#             db.close()
+#     except Exception as e:
+#         logger.exception("BharatEVerify balance check failed: %s", e)
+
 def check_bharat_verify_balance():
-    try:
-        balance = bharat_verify_client.get_wallet_balance()
-
-        db = SessionLocal()
-        try:
-            settings = db.query(SystemSettings).first()
-            if not settings:
-                settings = SystemSettings(id=1)
-                db.add(settings)
-
-            settings.bharat_verify_balance = balance
-            settings.bharat_verify_last_synced_at = datetime.utcnow()
-
-            if balance < 5000:
-                logger.warning(f"⚠️ BharatEVerify balance LOW: ₹{balance}")
-
-            db.commit()
-            logger.info(f"✅ BharatEVerify balance synced: ₹{balance}")
-        finally:
-            db.close()
-    except Exception as e:
-        logger.exception("BharatEVerify balance check failed: %s", e)
-
-
+    # API call karo
+    result = bharat_verify_client.get_wallet_balance()
+    
+    # Check karo ki API successful thi ya nahi
+    if not result.get("success"):
+        print(f"⚠️ Could not fetch balance: {result.get('message')}")
+        return
+    
+    # Ab balance ko nikaalo
+    balance = float(result.get("balance", 0.0))
+    
+    # Low balance check
+    if balance < 5000:
+        print(f"⚠️ BharatEVerify balance LOW: ₹{balance}")
+        
 def start_bharat_verify_monitor():
     scheduler.add_job(
         check_bharat_verify_balance,

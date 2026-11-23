@@ -762,6 +762,8 @@ from app.schemas.proposal import (
     ProposalPublic,
     MessageResponse,
 )
+from pydantic import BaseModel, Field
+from app.utils.urls import get_public_app_url
 
 logger = logging.getLogger(__name__)
 
@@ -939,6 +941,158 @@ def get_public_proposal(token: str, db: Session = Depends(get_db)):
 
     return proposal
 
+# ════════════════════════════════════════════════════════════
+# PUBLIC (CLIENT) ACCEPT / DECLINE — no login, token only
+# ════════════════════════════════════════════════════════════
+
+class PublicProposalAction(BaseModel):
+    name: Optional[str] = Field(None, max_length=120)
+    comment: Optional[str] = Field(None, max_length=1000)
+
+
+def _get_actionable_public_proposal(db: Session, token: str) -> Proposal:
+    proposal = db.query(Proposal).filter(Proposal.public_token == token).first()
+    if not proposal:
+        raise HTTPException(404, "Proposal not found")
+    if proposal.status in ("accepted", "declined"):
+        raise HTTPException(400, f"This proposal was already {proposal.status}.")
+    if proposal.status == "draft":
+        raise HTTPException(400, "This proposal is not available yet.")
+    return proposal
+
+
+def _log_public_event(db: Session, proposal: Proposal, event_type: str, description: str, metadata: dict) -> None:
+    """Timeline entry with no logged-in actor (the client acted)."""
+    try:
+        with db.begin_nested():
+            db.add(ProposalEvent(
+                proposal_id=proposal.id,
+                tenant_id=proposal.tenant_id,
+                event_type=event_type,
+                description=description,
+                actor_id=None,
+                metadata_=metadata,
+            ))
+    except Exception as e:
+        logger.exception("Failed to log public proposal event: %s", e)
+
+
+def _tenant_recipient_ids(db: Session, proposal: Proposal) -> set:
+    """Proposal owner + assigned lead owner + all admins/managers of the tenant."""
+    ids = set()
+    if proposal.created_by:
+        ids.add(proposal.created_by)
+    if proposal.lead_id:
+        lead = db.query(Lead).filter(Lead.id == proposal.lead_id).first()
+        if lead and lead.assigned_to:
+            ids.add(lead.assigned_to)
+    leaders = (
+        db.query(User.id)
+        .filter(
+            User.tenant_id == proposal.tenant_id,
+            User.role.in_([ADMIN_ROLE, MANAGER_ROLE, "manager", "sales_manager"]),
+        )
+        .all()
+    )
+    ids.update(r[0] for r in leaders)
+    return ids
+
+
+def _notify_tenant_users(db: Session, proposal: Proposal, kind: str, client_name: str, comment: str) -> None:
+    label = proposal.title or f"#{proposal.id}"
+    verb = "accepted" if kind == "accepted" else "declined"
+    message = f"{client_name} {verb} the proposal."
+    if comment:
+        message += f" Comment: {comment}"
+
+    notif = NotificationService(db)
+    for uid in _tenant_recipient_ids(db, proposal):
+        try:
+            with db.begin_nested():
+                notif.create(
+                    user_id=uid,
+                    tenant_id=proposal.tenant_id,
+                    type=f"proposal_{kind}",
+                    title=f"Proposal {verb}: {label}",
+                    message=message,
+                    entity_type="proposal",
+                    entity_id=proposal.id,
+                    action_url=f"/proposals/{proposal.id}",
+                )
+        except Exception as e:
+            logger.exception("Failed to notify user %s: %s", uid, e)
+
+
+def _respond_public(db: Session, token: str, kind: str, payload: Optional[PublicProposalAction]) -> Proposal:
+    proposal = _get_actionable_public_proposal(db, token)
+
+    if kind == "accepted" and proposal.valid_until:
+        vu = proposal.valid_until
+        vu_date = vu.date() if isinstance(vu, datetime) else vu
+        if vu_date < date.today():
+            raise HTTPException(400, "This proposal has expired.")
+
+    client_name = (
+        (payload.name.strip() if payload and payload.name else None)
+        or proposal.contact_name or proposal.lead_name or "The client"
+    )
+    comment = (payload.comment or "").strip() if payload else ""
+
+    now = datetime.utcnow()
+    old_status = proposal.status
+    proposal.status = kind
+    if kind == "accepted":
+        proposal.accepted_at = now
+    else:
+        proposal.declined_at = now
+
+    lead = None
+    if proposal.lead_id:
+        lead = db.query(Lead).filter(Lead.id == proposal.lead_id).first()
+        if lead:
+            lead.status = "won" if kind == "accepted" else "lost"
+            lead.updated_at = now
+
+    _log_public_event(
+        db, proposal,
+        "stage_accepted" if kind == "accepted" else "stage_rejected",
+        f"{client_name} {'accepted' if kind == 'accepted' else 'declined'} the proposal via public link",
+        {"by": "client", "name": client_name, "comment": comment, "from_status": old_status},
+    )
+    _notify_tenant_users(db, proposal, kind, client_name, comment)
+
+    db.commit()
+    db.refresh(proposal)
+
+    if kind == "declined" and lead:
+        try:
+            from app.services.automation_service import AutomationEngine
+            AutomationEngine(db).trigger_event(
+                tenant_id=proposal.tenant_id, event="proposal_declined",
+                entity_type="lead", entity=lead,
+            )
+        except Exception as e:
+            logger.exception("Automation failed after public decline: %s", e)
+
+    return proposal
+
+
+@router.post("/public/{token}/accept", response_model=ProposalPublic)
+def public_accept_proposal(
+    token: str,
+    payload: Optional[PublicProposalAction] = None,
+    db: Session = Depends(get_db),
+):
+    return _respond_public(db, token, "accepted", payload)
+
+
+@router.post("/public/{token}/decline", response_model=ProposalPublic)
+def public_decline_proposal(
+    token: str,
+    payload: Optional[PublicProposalAction] = None,
+    db: Session = Depends(get_db),
+):
+    return _respond_public(db, token, "declined", payload)
 
 # ════════════════════════════════════════════════════════════
 # DYNAMIC ROUTES
@@ -1106,7 +1260,7 @@ def send_proposal(
     if not client_email:
         raise HTTPException(400, "Client email is required. Please add a contact email or link a lead with an email.")
 
-    public_url = f"{settings.FRONTEND_URL}/proposals/public/{proposal.public_token}"
+    public_url = f"{get_public_app_url()}/proposals/public/{proposal.public_token}"
     tenant = db.query(Tenant).filter(Tenant.id == proposal.tenant_id).first()
     company_name = tenant.name if tenant else "Our Company"
     valid_until_str = proposal.valid_until.strftime("%d %b %Y") if proposal.valid_until else None
