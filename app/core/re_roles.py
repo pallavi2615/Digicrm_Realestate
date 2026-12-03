@@ -66,7 +66,9 @@ PERMISSIONS: dict[ReRole, dict[str, dict[str, Any]]] = {
         "site_visits": {"view": "team", "create": True, "edit": True, "delete": False},
         "payments":    {"view": "team", "create": True, "edit": True, "confirm": True},
         "documents":   {"view": "team", "upload": True, "verify": True},
-        "partners":    {"view": "tenant", "create": False, "edit": False, "delete": False},
+        # The partner service permits managers and above to create/update
+        # partners, but does not permit managers to delete them.
+        "partners":    {"view": "tenant", "create": True, "edit": True, "delete": False},
         "commissions": {"view": "team", "approve": True, "pay": False},
         "analytics":   {"view": "tenant"},
         "discounts":   {"approve_up_to": 8.0},
@@ -120,16 +122,20 @@ def get_re_role(user: Any) -> ReRole:
     """
     raw = getattr(user, "role", None)
     value = getattr(raw, "value", raw) or ""
-    value = str(value).lower()
+    value = str(value).strip().lower().replace("-", "_")
 
-    if value in ("super_admin", "superadmin", "super-admin"):
+    if value in ("super_admin", "superadmin"):
         return ReRole.SUPER_ADMIN
-    if value in ("admin", "tenant_admin", "tenant-admin"):
+    if value in ("admin", "tenant_admin"):
         return ReRole.ADMIN
-    if value in ("sales_manager", "manager", "sales-manager"):
+    if value in ("sales_manager", "manager"):
         return ReRole.SALES_MANAGER
     if value in ("buyer", "customer", "client"):
         return ReRole.BUYER
+    # Explicit aliases for the common workspace role labels.
+    if value in ("sales_executive", "executive"):
+        return ReRole.SALES_EXECUTIVE
+
     return ReRole.SALES_EXECUTIVE
 
 
@@ -137,7 +143,13 @@ def get_re_role(user: Any) -> ReRole:
 # PERMISSION CHECKS
 # ---------------------------------------------------------------------------
 def has_permission(user: Any, module: str, action: str) -> bool:
-    """Return whether the user is allowed to perform an action on a module."""
+    """
+    Return whether an action is enabled for the user's role.
+
+    Scope-valued actions such as 'own' and 'team' are considered enabled
+    here; row ownership/team filtering must still be enforced separately
+    using get_scope() and the service-layer scope helpers.
+    """
     role = get_re_role(user)
     module_perms = PERMISSIONS.get(role, {}).get(module, {})
     value = module_perms.get(action)

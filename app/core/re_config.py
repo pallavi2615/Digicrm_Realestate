@@ -1,3 +1,4 @@
+
 """
 Real Estate CRM — central configuration module.
 
@@ -11,49 +12,82 @@ from typing import Final
 # ---------------------------------------------------------------------------
 # DEAL PIPELINE
 # ---------------------------------------------------------------------------
+
+# Canonical Real Estate transaction lifecycle.
+# "lost" is a separate outcome and is not part of the successful lifecycle.
 DEAL_STAGES: Final[list[str]] = [
     "inquiry",
-    "contacted",
-    "qualified",
-    "property_shared",
-    "site_visit_scheduled",
-    "site_visit_done",
-    "interested",
+    "shortlisted",
+    "visit_done",
     "negotiation",
-    "offer_made",
-    "agreement",
     "token_paid",
-    "booking",
-    "registration",
-    "closed_won",
+    "agreement",
+    "move_in",
+    "closed",
 ]
 
-DEAL_WON_STAGES: Final[list[str]] = ["closed_won"]
+DEAL_WON_STAGES: Final[list[str]] = ["closed"]
 DEAL_LOST_STAGES: Final[list[str]] = ["lost"]
 
+# A deal is considered booked from the point that a token is received.
+# These stages are used by reporting and transaction-related calculations.
 DEAL_BOOKED_STAGES: Final[list[str]] = [
-    "token_paid", "booking", "agreement", "registration", "closed_won",
+    "token_paid",
+    "agreement",
+    "move_in",
+    "closed",
 ]
 
 DEAL_VISIT_STAGES: Final[list[str]] = [
-    "site_visit_scheduled", "site_visit_done", "negotiation",
-    "offer_made", "agreement", "token_paid", "closed_won",
+    "visit_done",
+    "negotiation",
+    "token_paid",
+    "agreement",
+    "move_in",
+    "closed",
 ]
 
 DEAL_ACTIVE_STAGES: Final[list[str]] = [
     stage for stage in DEAL_STAGES
-    if stage not in DEAL_WON_STAGES + DEAL_LOST_STAGES
+    if stage not in DEAL_WON_STAGES
 ]
 
-# Stages visible to the buyer portal. Deals in earlier stages remain
-# internal to the sales team.
+# Stages visible to the buyer portal. Earlier stages remain internal
+# to the sales team.
 BUYER_VISIBLE_DEAL_STAGES: Final[list[str]] = [
-    "booking", "agreement", "token_paid", "registration", "closed_won",
+    "token_paid",
+    "agreement",
+    "move_in",
+    "closed",
 ]
+
+# ---------------------------------------------------------------------------
+# LEGACY DEAL STAGE COMPATIBILITY
+# ---------------------------------------------------------------------------
+
+# Existing records and dependent services may still contain stage values
+# from the previous pipeline. This mapping provides a reference for the
+# upcoming service and data-compatibility updates.
+#
+# Do not use this mapping as a substitute for explicitly updating the
+# services that create, transition, report, or display deal stages.
+LEGACY_DEAL_STAGE_MAP: Final[dict[str, str]] = {
+    "contacted": "shortlisted",
+    "qualified": "shortlisted",
+    "property_shared": "shortlisted",
+    "site_visit_scheduled": "shortlisted",
+    "site_visit_done": "visit_done",
+    "interested": "visit_done",
+    "offer_made": "negotiation",
+    "booking": "token_paid",
+    "registration": "move_in",
+    "closed_won": "closed",
+}
 
 # ---------------------------------------------------------------------------
 # LEAD CONFIGURATION
 # ---------------------------------------------------------------------------
+
 LEAD_SOURCES: Final[list[str]] = [
     "Website", "Walk-in", "Referral", "Facebook", "Instagram",
     "Google Ads", "99acres", "MagicBricks", "Housing.com",
@@ -79,6 +113,7 @@ PURPOSES: Final[list[str]] = ["Self-use", "Investment"]
 # ---------------------------------------------------------------------------
 # PROPERTY CONFIGURATION
 # ---------------------------------------------------------------------------
+
 PROPERTY_TYPES: Final[list[str]] = [
     "Apartment", "Villa", "Row House", "Plot",
     "Commercial", "Shop", "Office",
@@ -89,7 +124,7 @@ PROPERTY_STATUSES: Final[list[str]] = [
 ]
 
 INVENTORY_STATUSES: Final[list[str]] = [
-    "Available", "Hold", "Token Received", "Booked", "Sold",
+    "Available", "Hold", "Token Received", "Booked", "Rented", "Sold",
 ]
 
 CONSTRUCTION_STATUSES: Final[list[str]] = [
@@ -108,6 +143,7 @@ LISTING_TYPES: Final[list[str]] = ["Sale", "Resale", "Rent"]
 # ---------------------------------------------------------------------------
 # SITE VISIT
 # ---------------------------------------------------------------------------
+
 VISIT_STATUSES: Final[list[str]] = [
     "Scheduled", "Arrived", "Completed", "Cancelled", "No Show",
 ]
@@ -115,11 +151,13 @@ VISIT_STATUSES: Final[list[str]] = [
 # ---------------------------------------------------------------------------
 # PAYMENT
 # ---------------------------------------------------------------------------
+
 PAYMENT_STATUSES: Final[list[str]] = ["pending", "partial", "paid", "overdue"]
 
 # ---------------------------------------------------------------------------
 # DOCUMENTS
 # ---------------------------------------------------------------------------
+
 DOCUMENT_STATUSES: Final[list[str]] = ["Pending", "Verified", "Rejected"]
 
 DOCUMENT_TYPES: Final[list[str]] = [
@@ -131,11 +169,13 @@ DOCUMENT_TYPES: Final[list[str]] = [
 # ---------------------------------------------------------------------------
 # KYC
 # ---------------------------------------------------------------------------
+
 KYC_STATUSES: Final[list[str]] = ["pending", "verified", "rejected"]
 
 # ---------------------------------------------------------------------------
 # LOANS
 # ---------------------------------------------------------------------------
+
 LOAN_STATUSES: Final[list[str]] = [
     "Applied", "Processing", "Sanctioned",
     "Disbursed", "Rejected", "Closed",
@@ -144,6 +184,7 @@ LOAN_STATUSES: Final[list[str]] = [
 # ---------------------------------------------------------------------------
 # COMMISSIONS
 # ---------------------------------------------------------------------------
+
 COMMISSION_STATUSES: Final[list[str]] = [
     "Pending approval", "Approved", "Paid", "Cancelled",
 ]
@@ -156,6 +197,7 @@ DEFAULT_REG_PCT: Final[float] = 1.0
 # ---------------------------------------------------------------------------
 # DISCOUNT APPROVAL THRESHOLDS
 # ---------------------------------------------------------------------------
+
 DISCOUNT_APPROVAL_LEVELS: Final[list[dict]] = [
     {"max_pct": 5.0,   "level": "agent",    "label": "Sales Executive"},
     {"max_pct": 8.0,   "level": "manager",  "label": "Sales Manager"},

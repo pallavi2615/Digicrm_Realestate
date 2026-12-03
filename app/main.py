@@ -104,6 +104,7 @@ from app.routes import (
     fintech_loan_routes,
 )
 from app.routes import b2c_integration_routes
+from app.routes import lead_qualification_routes
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +141,10 @@ app.include_router(auth_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(onboarding_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(superadmin_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(lead_routes.router, prefix="/api/v1") 
+app.include_router(
+    lead_qualification_routes.router,
+    prefix="/api/v1"
+)
 app.include_router(proposal_routes.router, prefix=settings.API_V1_PREFIX)  
 app.include_router(proposal_template_routes.router, prefix=settings.API_V1_PREFIX) 
 app.include_router(ai_router, prefix="/api/v1")
@@ -239,7 +244,11 @@ def startup_event():
     scheduler.start()
     logger.info(" Started SLA Breach Checker Background Job")
 
-    # 3. Seed default CMS rows
+    # 3. Seed shared defaults first (countries, module catalogue, features, CMS SEO).
+    # This function is defined below and is available when the startup event runs.
+    seed_defaults()
+
+    # 4. Seed industry templates after the shared module catalogue exists.
     seed_industries()
 
 
@@ -279,58 +288,289 @@ def seed_defaults():
             ])
             logger.info("✅ Seeded Country Master")
 
-        # ⭐ Modules
-        if not db.query(ModuleMaster).first():
-            modules_data = [
-                {"key": "leads", "name": "Leads Management", "icon": "Users", "category": "core", "is_core": True, "default_enabled": True, "dependencies": [], "sort_order": 1},
-                {"key": "contacts", "name": "Contacts", "icon": "UserCheck", "category": "core", "is_core": True, "default_enabled": True, "dependencies": [], "sort_order": 2},
-                {"key": "companies", "name": "Companies", "icon": "Building2", "category": "core", "is_core": True, "default_enabled": True, "dependencies": [], "sort_order": 3},
-                {"key": "pipeline", "name": "Sales Pipeline", "icon": "KanbanSquare", "category": "core", "is_core": False, "default_enabled": True, "dependencies": ["leads"], "sort_order": 4},
-                {"key": "loans", "name": "Loan Applications", "icon": "FileText", "category": "fintech", "is_core": False, "default_enabled": True, "dependencies": ["leads"], "sort_order": 5},
-                {"key": "lenders", "name": "Lender Master", "icon": "Landmark", "category": "fintech", "is_core": False, "default_enabled": True, "dependencies": [], "sort_order": 6},
-                {"key": "kyc", "name": "KYC Documents", "icon": "ShieldCheck", "category": "fintech", "is_core": False, "default_enabled": True, "dependencies": ["loans"], "sort_order": 7},
-                {"key": "commissions", "name": "Commissions & Payouts", "icon": "IndianRupee", "category": "fintech", "is_core": False, "default_enabled": True, "dependencies": ["loans"], "sort_order": 8},
-                {"key": "credit_checks", "name": "Credit Bureau Checks", "icon": "CreditCard", "category": "fintech", "is_core": False, "default_enabled": False, "dependencies": ["loans"], "sort_order": 9},
-                {"key": "esign", "name": "e-Sign & Agreements", "icon": "FileSignature", "category": "fintech", "is_core": False, "default_enabled": False, "dependencies": ["loans"], "sort_order": 10},
-                {"key": "campaigns", "name": "Campaigns & Forms", "icon": "Megaphone", "category": "marketing", "is_core": False, "default_enabled": False, "dependencies": ["leads"], "sort_order": 11},
-                {"key": "whatsapp", "name": "WhatsApp & Communications", "icon": "MessageCircle", "category": "marketing", "is_core": False, "default_enabled": True, "dependencies": ["leads"], "sort_order": 12},
-                {"key": "tickets", "name": "Customer Support", "icon": "Headphones", "category": "support", "is_core": False, "default_enabled": False, "dependencies": [], "sort_order": 13},
-                {"key": "tasks", "name": "Tasks", "icon": "CheckSquare", "category": "ops", "is_core": False, "default_enabled": True, "dependencies": [], "sort_order": 14},
-                {"key": "calendar", "name": "Calendar & Meetings", "icon": "Calendar", "category": "ops", "is_core": False, "default_enabled": True, "dependencies": [], "sort_order": 15},
-                {"key": "automation", "name": "Workflow Automation", "icon": "Zap", "category": "ops", "is_core": False, "default_enabled": False, "dependencies": ["leads"], "sort_order": 16},
-                {"key": "reports", "name": "Reports & Analytics", "icon": "BarChart3", "category": "analytics", "is_core": False, "default_enabled": True, "dependencies": ["leads"], "sort_order": 17},
-                {"key": "partners", "name": "Partner Management", "icon": "Users2", "category": "analytics", "is_core": False, "default_enabled": False, "dependencies": ["leads"], "sort_order": 18},
-                {"key": "finance", "name": "Finance & Billing", "icon": "Receipt", "category": "analytics", "is_core": False, "default_enabled": False, "dependencies": ["leads"], "sort_order": 19},
-            ]
-            for m in modules_data:
-                db.add(ModuleMaster(**m))
-            db.commit()
-            logger.info("✅ Seeded Modules")
+        # ⭐ Module catalogue
+        # Upsert metadata so new navigation fields are applied to existing rows.
+        # Existing modules not listed here are deliberately left untouched.
+        modules_data = [
+            # Shared CRM Core parent and children
+            {
+                "key": "crm_core", "name": "CRM Core", "icon": "Layers",
+                "category": "core", "is_core": True, "default_enabled": True,
+                "dependencies": [], "sort_order": 1, "parent_key": None,
+                "url_path": "/leads", "is_active": True, "is_always_on": True,
+            },
+            {
+                "key": "leads", "name": "Leads", "icon": "Users",
+                "category": "core", "is_core": True, "default_enabled": True,
+                "dependencies": [], "sort_order": 2, "parent_key": "crm_core",
+                "url_path": "/leads", "is_active": True, "is_always_on": True,
+            },
+            {
+                "key": "contacts", "name": "Contacts", "icon": "UserCheck",
+                "category": "core", "is_core": True, "default_enabled": True,
+                "dependencies": [], "sort_order": 3, "parent_key": "crm_core",
+                "url_path": "/contacts", "is_active": True, "is_always_on": True,
+            },
+            {
+                "key": "companies", "name": "Companies", "icon": "Building2",
+                "category": "core", "is_core": True, "default_enabled": True,
+                "dependencies": [], "sort_order": 4, "parent_key": "crm_core",
+                "url_path": "/companies", "is_active": True, "is_always_on": True,
+            },
 
-            # ⭐ Features
-            features_map = {
-                "leads": ["create", "import", "export", "assign", "bulk_edit", "delete"],
-                "loans": ["create", "submit_to_bank", "sanction", "disburse", "reject"],
-                "kyc": ["upload", "verify", "reject", "download"],
-                "commissions": ["view", "mark_received", "dispute"],
-                "lenders": ["create", "edit", "delete", "view_payout"],
-                "whatsapp": ["send_message", "send_template", "bulk_send"],
-                "reports": ["view_sales", "view_finance", "export_pdf", "export_excel"],
-                "tasks": ["create", "assign", "complete"],
-                "calendar": ["create_meeting", "reschedule"],
-                "tickets": ["create", "assign", "resolve"],
+            # Shared CRM sales pipeline — not the Real Estate deals pipeline
+            {
+                "key": "pipeline", "name": "Sales Pipeline", "icon": "KanbanSquare",
+                "category": "sales", "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 5, "parent_key": None,
+                "url_path": "/pipeline", "is_active": True,
+            },
+
+            # Legacy catalogue entry retained but retired. The shared Dashboard
+            # navigation item routes to the tenant's industry dashboard.
+            {
+                "key": "realestate_dashboard", "name": "Real Estate CRM Dashboard",
+                "icon": "LayoutDashboard", "category": "core", "is_core": False,
+                "default_enabled": False, "dependencies": [], "sort_order": 6,
+                "parent_key": None, "url_path": "/realestate", "is_active": False,
+                "is_always_on": False,
+            },
+            {
+                "key": "industry_workspace", "name": "Industry Workspace",
+                "icon": "Home", "category": "workspace", "is_core": False,
+                "default_enabled": True, "dependencies": [], "sort_order": 7,
+                "parent_key": None, "url_path": "/realestate", "is_active": True,
+            },
+            {
+                "key": "properties", "name": "Properties", "icon": "House",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 8, "parent_key": "industry_workspace",
+                "url_path": "/realestate/properties", "is_active": True,
+            },
+            {
+                "key": "owners", "name": "Owners", "icon": "UserRound",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 9, "parent_key": "industry_workspace",
+                "url_path": "/realestate/owners", "is_active": True,
+            },
+            {
+                "key": "documents", "name": "Documents", "icon": "FolderOpen",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 10, "parent_key": "industry_workspace",
+                "url_path": "/realestate/documents", "is_active": True,
+            },
+            {
+                "key": "brokerage", "name": "Brokerage", "icon": "IndianRupee",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 11, "parent_key": "industry_workspace",
+                "url_path": "/realestate/brokerage", "is_active": True,
+            },
+            {
+                "key": "site_visits", "name": "Site Visits", "icon": "MapPin",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": ["leads", "properties"], "sort_order": 12,
+                "parent_key": "industry_workspace", "url_path": "/realestate/visits",
+                "is_active": True,
+            },
+            {
+                "key": "deals_pipeline", "name": "Deals Pipeline", "icon": "GitBranch",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": ["properties"], "sort_order": 13,
+                "parent_key": "industry_workspace", "url_path": "/realestate/pipeline",
+                "is_active": True,
+            },
+            {
+                "key": "matching", "name": "Matching", "icon": "Target",
+                "category": "workspace", "is_core": False, "default_enabled": True,
+                "dependencies": ["leads", "properties"], "sort_order": 14,
+                "parent_key": "industry_workspace", "url_path": "/realestate/match",
+                "is_active": True,
+            },
+            {
+                "key": "projects", "name": "Projects", "icon": "Building2",
+                "category": "workspace", "is_core": False, "default_enabled": False,
+                "dependencies": [], "sort_order": 15,
+                "parent_key": "industry_workspace", "url_path": "/realestate/projects",
+                "is_active": True,
+            },
+            {
+                "key": "clients", "name": "Clients & KYC", "icon": "Contact",
+                "category": "workspace", "is_core": False, "default_enabled": False,
+                "dependencies": ["leads"], "sort_order": 16,
+                "parent_key": "industry_workspace", "url_path": "/realestate/clients",
+                "is_active": True,
+            },
+            {
+                "key": "re_analytics", "name": "Real Estate Analytics",
+                "icon": "ChartNoAxesCombined", "category": "analytics",
+                "is_core": False, "default_enabled": False, "dependencies": [],
+                "sort_order": 17, "parent_key": "industry_workspace",
+                "url_path": "/realestate/analytics", "is_active": True,
+            },
+
+            # Shared Marketing, Support and Operations
+            {
+                "key": "campaigns", "name": "Campaigns & Forms", "icon": "Megaphone",
+                "category": "marketing", "is_core": False, "default_enabled": False,
+                "dependencies": ["leads"], "sort_order": 20, "parent_key": None,
+                "url_path": "/campaigns", "is_active": True,
+            },
+            {
+                "key": "whatsapp", "name": "WhatsApp & Communications",
+                "icon": "MessageCircle", "category": "marketing", "is_core": False,
+                "default_enabled": True, "dependencies": ["leads"], "sort_order": 21,
+                "parent_key": None, "url_path": "/whatsapp", "is_active": True,
+            },
+            {
+                "key": "tickets", "name": "Customer Support", "icon": "Headphones",
+                "category": "support", "is_core": False, "default_enabled": False,
+                "dependencies": [], "sort_order": 22, "parent_key": None,
+                "url_path": "/tickets", "is_active": True,
+            },
+            {
+                "key": "tasks", "name": "Tasks", "icon": "CheckSquare",
+                "category": "ops", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 23, "parent_key": None,
+                "url_path": "/tasks", "is_active": True,
+            },
+            {
+                "key": "calendar", "name": "Calendar & Meetings", "icon": "Calendar",
+                "category": "ops", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 24, "parent_key": None,
+                "url_path": "/calendar", "is_active": True,
+            },
+            {
+                "key": "automation", "name": "Workflow Automation", "icon": "Zap",
+                "category": "ops", "is_core": False, "default_enabled": False,
+                "dependencies": ["leads"], "sort_order": 25, "parent_key": None,
+                "url_path": "/automation", "is_active": True,
+            },
+            {
+                "key": "reports", "name": "Reports & Analytics", "icon": "BarChart3",
+                "category": "analytics", "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 26, "parent_key": None,
+                "url_path": "/reports", "is_active": True,
+            },
+
+            # Existing Fintech modules — retain their keys and route identities.
+            {
+                "key": "loans", "name": "Loan Applications", "icon": "FileText",
+                "category": "fintech", "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 30, "parent_key": None,
+                "url_path": "/fintech/loans", "is_active": True,
+            },
+            {
+                "key": "lenders", "name": "Lender Master", "icon": "Landmark",
+                "category": "fintech", "is_core": False, "default_enabled": True,
+                "dependencies": [], "sort_order": 31, "parent_key": None,
+                "url_path": "/fintech/lenders", "is_active": True,
+            },
+            {
+                "key": "kyc", "name": "KYC Documents", "icon": "ShieldCheck",
+                "category": "fintech", "is_core": False, "default_enabled": True,
+                "dependencies": ["loans"], "sort_order": 32, "parent_key": None,
+                "url_path": "/fintech/kyc", "is_active": True,
+            },
+            {
+                "key": "commissions", "name": "Commissions & Payouts",
+                "icon": "IndianRupee", "category": "fintech", "is_core": False,
+                "default_enabled": True, "dependencies": ["loans"], "sort_order": 33,
+                "parent_key": None, "url_path": "/fintech/commissions", "is_active": True,
+            },
+            {
+                "key": "credit_checks", "name": "Credit Bureau Checks",
+                "icon": "CreditCard", "category": "fintech", "is_core": False,
+                "default_enabled": False, "dependencies": ["loans"], "sort_order": 34,
+                "parent_key": None, "url_path": "/fintech/credit-checks", "is_active": True,
+            },
+            {
+                "key": "esign", "name": "e-Sign & Agreements", "icon": "FileSignature",
+                "category": "fintech", "is_core": False, "default_enabled": False,
+                "dependencies": ["loans"], "sort_order": 35, "parent_key": None,
+                "url_path": "/fintech/esign", "is_active": True,
+            },
+            {
+                "key": "partners", "name": "Partner Management", "icon": "Users2",
+                "category": "analytics", "is_core": False, "default_enabled": False,
+                "dependencies": ["leads"], "sort_order": 36, "parent_key": None,
+                "url_path": "/partners", "is_active": True,
+            },
+            {
+                "key": "finance", "name": "Finance & Billing", "icon": "Receipt",
+                "category": "analytics", "is_core": False, "default_enabled": False,
+                "dependencies": ["leads"], "sort_order": 37, "parent_key": None,
+                "url_path": "/finance", "is_active": True,
+            },
+        ]
+
+        for module_data in modules_data:
+            module = (
+                db.query(ModuleMaster)
+                .filter(ModuleMaster.key == module_data["key"])
+                .first()
+            )
+            if module is None:
+                module = ModuleMaster(**module_data)
+                db.add(module)
+            else:
+                for field, value in module_data.items():
+                    if field != "key":
+                        setattr(module, field, value)
+
+        db.flush()
+        logger.info("✅ Module catalogue synchronized")
+
+        # ⭐ Features — add only missing feature keys; preserve existing records.
+        features_map = {
+            "leads": ["create", "import", "export", "assign", "bulk_edit", "delete"],
+            "loans": ["create", "submit_to_bank", "sanction", "disburse", "reject"],
+            "kyc": ["upload", "verify", "reject", "download"],
+            "commissions": ["view", "mark_received", "dispute"],
+            "lenders": ["create", "edit", "delete", "view_payout"],
+            "whatsapp": ["send_message", "send_template", "bulk_send"],
+            "reports": ["view_sales", "view_finance", "export_pdf", "export_excel"],
+            "tasks": ["create", "assign", "complete"],
+            "calendar": ["create_meeting", "reschedule"],
+            "tickets": ["create", "assign", "resolve"],
+            "properties": ["create", "edit", "archive", "restore"],
+            "owners": ["create", "edit", "archive", "restore"],
+            "site_visits": ["create", "assign", "check_in", "complete"],
+            "deals_pipeline": ["create", "move_stage", "mark_won", "mark_lost"],
+            "matching": ["view_matches", "share_listing"],
+            "brokerage": ["view", "record_received", "mark_disputed"],
+            "documents": ["upload", "verify", "reject", "download"],
+        }
+
+        for module_key, feature_keys in features_map.items():
+            module = (
+                db.query(ModuleMaster)
+                .filter(ModuleMaster.key == module_key)
+                .first()
+            )
+            if not module:
+                continue
+
+            existing_feature_keys = {
+                feature.key
+                for feature in db.query(FeatureMaster)
+                .filter(FeatureMaster.module_id == module.id)
+                .all()
             }
-            for m_key, feats in features_map.items():
-                module = db.query(ModuleMaster).filter(ModuleMaster.key == m_key).first()
-                if module:
-                    for f_key in feats:
-                        db.add(FeatureMaster(
-                            module_id=module.id, key=f_key,
-                            name=f_key.replace("_", " ").title(),
-                            description=f"{f_key} for {module.name}"
-                        ))
-            db.commit()
-            logger.info("✅ Seeded Module Features")
+
+            for feature_key in feature_keys:
+                if feature_key in existing_feature_keys:
+                    continue
+                db.add(
+                    FeatureMaster(
+                        module_id=module.id,
+                        key=feature_key,
+                        name=feature_key.replace("_", " ").title(),
+                        description=f"{feature_key} for {module.name}",
+                    )
+                )
+
+        db.commit()
+        logger.info("✅ Module features synchronized")
 
     except Exception as e:
         logger.exception(f"❌ Seed failed: {e}")

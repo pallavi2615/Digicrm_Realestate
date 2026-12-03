@@ -1111,6 +1111,7 @@ from app.services.lead_service import auto_assign_lead, bulk_auto_assign_leads
 from app.models.user import User
 from app.models.tenant import Tenant
 from app.models.lead import Lead
+from app.models.realestate import ReClient
 from app.models.company import Company
 from app.models.contact import Contact
 from app.models.fintech import LoanApplication
@@ -1148,6 +1149,24 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/leads", tags=["Leads"])
+
+
+def _ensure_tenant_email_available(
+    db: Session, tenant_id: int, email: Optional[str], exclude_lead_id: Optional[int] = None
+) -> None:
+    """Reject duplicate email addresses within the same tenant only."""
+    normalized_email = str(email).strip().lower() if email else None
+    if not normalized_email:
+        return
+
+    query = db.query(Lead.id).filter(
+        Lead.tenant_id == tenant_id,
+        func.lower(Lead.email) == normalized_email,
+    )
+    if exclude_lead_id is not None:
+        query = query.filter(Lead.id != exclude_lead_id)
+    if query.first():
+        raise HTTPException(409, "A lead with this email already exists in your company")
 
 
 # ════════════════════════════════════════════════════════════
@@ -1705,8 +1724,6 @@ async def import_leads(
 
             # These fields are returned for display only and are not writable lead columns.
             email_value = cleaned.get("email")
-            if email_value is None:
-                raise ValueError("email is required")
 
             if cleaned.get("custom_fields") is not None:
                 custom_fields = cleaned["custom_fields"]
@@ -1741,12 +1758,16 @@ async def import_leads(
                 }
             })
 
-            email_key = str(lead_in.email).strip().lower()
-            if email_key in seen_emails:
+            email_key = str(lead_in.email).strip().lower() if lead_in.email else None
+            if email_key and email_key in seen_emails:
                 raise ValueError("duplicate email in this import file")
-            existing_email = db.query(Lead.id).filter(func.lower(Lead.email) == email_key).first()
-            if existing_email:
-                raise ValueError("a lead with this email already exists")
+            if email_key:
+                existing_email = db.query(Lead.id).filter(
+                    Lead.tenant_id == tenant_id,
+                    func.lower(Lead.email) == email_key,
+                ).first()
+                if existing_email:
+                    raise ValueError("a lead with this email already exists in your company")
 
             assigned_to = lead_in.assigned_to
             if current_user.role == EXECUTIVE_ROLE:
@@ -1780,7 +1801,7 @@ async def import_leads(
             lead = Lead(
                 tenant_id=tenant_id,
                 name=lead_in.name,
-                email=str(lead_in.email),
+                email=str(lead_in.email) if lead_in.email else None,
                 phone=lead_in.phone,
                 company_name=lead_in.company_name,
                 designation=lead_in.designation,
@@ -1817,7 +1838,8 @@ async def import_leads(
 
             imported += 1
             created_leads.append(lead)
-            seen_emails.add(email_key)
+            if email_key:
+                seen_emails.add(email_key)
 
         except Exception as exc:
             failed += 1
@@ -1857,6 +1879,161 @@ async def import_leads(
     )
 
 
+
+def _sync_real_estate_profile_from_shared_lead(
+    db: Session, lead: Lead, user: User, *, create_if_missing: bool = True
+) -> Optional[ReClient]:
+    """Keep the legacy Real Estate profile synchronized with the shared Lead.
+
+    Real Estate-specific answers remain in Lead.custom_fields.real_estate.
+    ReClient mirrors the fields used by existing property, deal, visit, and
+    follow-up workflows; the ReClient row itself is never replaced.
+    """
+    custom_fields = dict(lead.custom_fields or {})
+    real_estate_data = custom_fields.get("real_estate")
+    industry_group = str(getattr(lead, "industry_group", "") or "").strip().lower()
+    if not isinstance(real_estate_data, dict):
+        if industry_group not in {"real_estate", "real estate", "realestate"}:
+            return None
+        real_estate_data = {}
+    else:
+        lead.industry_group = "real_estate"
+
+    # A ReClient requires full_name. The shared CRM permits phone/email-only
+    # leads, so defer profile creation until a name is available.
+    full_name = (lead.name or "").strip()
+    profile = (
+        db.query(ReClient)
+        .filter(
+            ReClient.lead_id == lead.id,
+            ReClient.tenant_id == lead.tenant_id,
+        )
+        .first()
+    )
+
+    # Attach an unlinked legacy profile only when the tenant-scoped email
+    # matches exactly and the profile is not already linked elsewhere.
+    email = (lead.email or "").strip().lower()
+    if profile is None and email:
+        profile = (
+            db.query(ReClient)
+            .filter(
+                ReClient.tenant_id == lead.tenant_id,
+                func.lower(func.trim(ReClient.email)) == email,
+                ReClient.lead_id.is_(None),
+            )
+            .first()
+        )
+
+    if profile is None and (not create_if_missing or not full_name):
+        return None
+
+    def _value(key: str):
+        value = real_estate_data.get(key)
+        return None if value == "" else value
+
+    def _decimal(key: str):
+        value = _value(key)
+        if value is None:
+            return None
+        try:
+            return Decimal(str(value))
+        except (ValueError, TypeError, ArithmeticError):
+            return None
+
+    def _integer(key: str):
+        value = _value(key)
+        if value is None:
+            return None
+        try:
+            # The UI supports a "5+" BHK option; retain the original answer
+            # in custom_fields and mirror its numeric portion for legacy queries.
+            return int(str(value).rstrip("+"))
+        except (ValueError, TypeError):
+            return None
+
+    loan_value = _value("loan_required")
+    if isinstance(loan_value, str):
+        normalized_loan = loan_value.strip().lower()
+        loan_required = True if normalized_loan == "yes" else False if normalized_loan == "no" else None
+    else:
+        loan_required = loan_value if isinstance(loan_value, bool) else None
+
+    mirror_fields = {
+        "intent": _value("intent"),
+        "segment": _value("segment"),
+        "preferred_city": _value("preferred_city"),
+        "preferred_location": _value("preferred_location"),
+        "bhk": _integer("bhk"),
+        "budget_min": _decimal("budget_min"),
+        "budget_max": _decimal("budget_max"),
+        "size_min": _decimal("size_min"),
+        "possession_pref": _value("possession_pref"),
+        "purpose": _value("purpose"),
+        "timeline_days": _integer("timeline_days"),
+        "loan_required": loan_required,
+        "down_payment": _decimal("down_payment"),
+        "requirement": _value("requirement"),
+    }
+
+    if profile is None:
+        profile = ReClient(
+            tenant_id=lead.tenant_id,
+            owner_id=user.id,
+            full_name=full_name,
+            source=lead.source or "real_estate",
+            status="New",
+            temperature="Cold",
+        )
+        db.add(profile)
+
+    if full_name:
+        profile.full_name = full_name
+    profile.email = email or None
+    profile.phone = lead.phone or profile.phone
+    profile.source = lead.source or profile.source or "real_estate"
+    profile.agent_id = lead.assigned_to or profile.agent_id
+    profile.lead_id = lead.id
+
+    source_field_by_target = {
+        "intent": "intent",
+        "segment": "segment",
+        "preferred_city": "preferred_city",
+        "preferred_location": "preferred_location",
+        "bhk": "bhk",
+        "budget_min": "budget_min",
+        "budget_max": "budget_max",
+        "size_min": "size_min",
+        "possession_pref": "possession_pref",
+        "purpose": "purpose",
+        "timeline_days": "timeline_days",
+        "loan_required": "loan_required",
+        "down_payment": "down_payment",
+        "requirement": "requirement",
+    }
+    for field, value in mirror_fields.items():
+        source_field = source_field_by_target[field]
+        if source_field in real_estate_data:
+            setattr(profile, field, value)
+
+    # Preserve industry-only fields that do not have dedicated ReClient
+    # columns (for example occupant_type and pets), plus any existing data.
+    profile_custom_fields = dict(profile.custom_fields or {})
+    profile_custom_fields.update(real_estate_data)
+    profile.custom_fields = profile_custom_fields
+
+    timeline = mirror_fields["timeline_days"] or 0
+    budget_max = mirror_fields["budget_max"]
+    if timeline and timeline <= 30 and budget_max:
+        profile.temperature = "Hot"
+    elif timeline and timeline <= 90:
+        profile.temperature = "Warm"
+    elif not profile.temperature:
+        profile.temperature = "Cold"
+
+    db.flush()
+    return profile
+
 # ════════════════════════════════════════════════════════════
 # CREATE (Manual) — AUTO-ASSIGN ENABLED (UPDATED)
 # ════════════════════════════════════════════════════════════
@@ -1869,6 +2046,8 @@ def create_lead(
 ):
     if not user.tenant_id:
         raise HTTPException(400, "User has no tenant")
+
+    _ensure_tenant_email_available(db, user.tenant_id, payload.email)
 
     if user.role == EXECUTIVE_ROLE:
         assigned_to = user.id
@@ -1899,6 +2078,7 @@ def create_lead(
         priority=payload.priority or "medium",
         estimated_value=payload.estimated_value or 0,
         assigned_to=assigned_to,
+        industry_group=payload.industry_group,
         custom_fields=payload.custom_fields or {},
     )
     db.add(lead)
@@ -1907,6 +2087,8 @@ def create_lead(
     if not lead.assigned_to:
         auto_assign_lead(db, lead)
         db.flush()
+
+    _sync_real_estate_profile_from_shared_lead(db, lead, user)
 
     AuditService(db).log_created_obj(
         entity_obj=lead, tenant_id=user.tenant_id, user=user, request=request,
@@ -2330,6 +2512,11 @@ def update_lead(
 
     update_data = payload.model_dump(exclude_unset=True)
 
+    if "email" in update_data:
+        _ensure_tenant_email_available(
+            db, lead.tenant_id, update_data.get("email"), exclude_lead_id=lead.id
+        )
+
     if user.role == EXECUTIVE_ROLE and "assigned_to" in update_data:
         if update_data["assigned_to"] not in (user.id, None):
             raise HTTPException(403, "Executives can only keep leads assigned to themselves")
@@ -2350,6 +2537,8 @@ def update_lead(
     for key, value in update_data.items():
         setattr(lead, key, value)
     db.flush()
+
+    _sync_real_estate_profile_from_shared_lead(db, lead, user)
 
     after = {c.name: getattr(lead, c.name) for c in lead.__table__.columns}
     svc = AuditService(db)

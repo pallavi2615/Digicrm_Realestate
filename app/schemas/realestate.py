@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # ===========================================================================
@@ -40,7 +40,7 @@ class ProjectCreate(ProjectBase):
 
 
 class ProjectUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(None, min_length=1, max_length=255)
     developer: Optional[str] = None
     city: Optional[str] = None
     location: Optional[str] = None
@@ -69,6 +69,7 @@ class ProjectOut(ProjectBase):
 # ===========================================================================
 class PropertyBase(BaseModel):
     project_id: Optional[int] = None
+    re_owner_id: Optional[int] = Field(default=None, gt=0)
     title: Optional[str] = None
     tower: Optional[str] = None
     floor_no: Optional[int] = None
@@ -97,12 +98,15 @@ class PropertyBase(BaseModel):
 
 
 class PropertyCreate(PropertyBase):
-    pass
+    # ReProperty.title is NOT NULL in the database.
+    title: str = Field(..., min_length=1, max_length=255)
 
 
 class PropertyUpdate(BaseModel):
     project_id: Optional[int] = None
-    title: Optional[str] = None
+    re_owner_id: Optional[int] = Field(default=None, gt=0)
+    # Reject an explicitly blank title while still allowing partial updates.
+    title: Optional[str] = Field(None, min_length=1, max_length=255)
     tower: Optional[str] = None
     floor_no: Optional[int] = None
     unit_no: Optional[str] = None
@@ -133,6 +137,8 @@ class PropertyOut(PropertyBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
     uuid: UUID
+    # Expose existing JSON listing attributes for matching and detail views.
+    custom_fields: Optional[dict] = None
     created_at: datetime
 
 
@@ -177,7 +183,8 @@ class ClientCreate(ClientBase):
 
 
 class ClientUpdate(BaseModel):
-    full_name: Optional[str] = None
+    # ReClient.full_name is NOT NULL in the database.
+    full_name: Optional[str] = Field(None, min_length=1, max_length=255)
     phone: Optional[str] = None
     alt_phone: Optional[str] = None
     whatsapp: Optional[str] = None
@@ -215,6 +222,10 @@ class ClientOut(ClientBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
     uuid: UUID
+    # Expose existing JSON requirement attributes (e.g. occupant type and pets).
+    custom_fields: Optional[dict] = None
+    # Shared CRM Lead linked to this Real Estate client profile, if any.
+    lead_id: Optional[int] = None
     ai_score: Optional[int] = None
     ai_score_reason: Optional[str] = None
     last_contacted_at: Optional[datetime] = None
@@ -346,6 +357,25 @@ class SiteVisitUpdate(BaseModel):
     notes: Optional[str] = None
     next_action: Optional[str] = None
     ai_summary: Optional[str] = None
+
+
+class SiteVisitFeedback(BaseModel):
+    """Validated customer and property feedback submitted after a visit."""
+
+    interest: int = Field(..., ge=1, le=5)
+    feedback: Optional[dict] = None
+    notes: Optional[str] = None
+    next_action: Optional[str] = None
+
+    @model_validator(mode="after")
+    def require_reason_for_low_interest(self):
+        if self.interest <= 2:
+            reason = (self.feedback or {}).get("rejection_reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(
+                    "A rejection reason is required when customer interest is 1 or 2."
+                )
+        return self
 
 
 class SiteVisitOut(SiteVisitBase):

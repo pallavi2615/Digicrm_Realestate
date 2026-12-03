@@ -1286,39 +1286,66 @@ def get_recent_applications(
     user: User = Depends(require_feature_permission("dashboard", "view")),
     db: Session = Depends(get_db),
 ):
-    """Most recent loan applications."""
+    """Return recent loan applications using only columns present in the DB.
+
+    Avoid querying the complete LoanApplication ORM entity here because the
+    model currently maps additional fields that are not present in the
+    deployed loan_applications table.
+    """
     cutoff = datetime.utcnow() - timedelta(days=days or 30)
-    
-    q = db.query(LoanApplication).filter(
+
+    q = db.query(
+        LoanApplication.id,
+        LoanApplication.application_number,
+        LoanApplication.applicant_name,
+        LoanApplication.loan_type,
+        LoanApplication.loan_amount,
+        LoanApplication.lender_id,
+        LoanApplication.stage,
+        LoanApplication.updated_at,
+        LoanApplication.created_at,
+    ).filter(
         LoanApplication.tenant_id == user.tenant_id,
         LoanApplication.created_at >= cutoff,
     )
-    
+
     if loan_type and loan_type != "all":
         q = q.filter(LoanApplication.loan_type == loan_type)
-    
-    rows = q.order_by(desc(LoanApplication.created_at)).limit(limit).all()
-    
-    # Lender names map
-    lender_ids = [r.lender_id for r in rows if r.lender_id]
+
+    rows = q.order_by(
+        desc(LoanApplication.created_at)
+    ).limit(limit).all()
+
+    # Resolve lender names without loading LoanApplication ORM entities.
+    lender_ids = [row.lender_id for row in rows if row.lender_id]
     lenders_map = {}
     if lender_ids:
-        for l in db.query(Lender.id, Lender.name).filter(Lender.id.in_(lender_ids)).all():
-            lenders_map[l.id] = l.name
-    
+        lender_query = db.query(Lender.id, Lender.name).filter(
+            Lender.id.in_(lender_ids)
+        )
+        if user.tenant_id is not None:
+            lender_query = lender_query.filter(Lender.tenant_id == user.tenant_id)
+
+        for lender_id, lender_name in lender_query.all():
+            lenders_map[lender_id] = lender_name
+
     return [
         {
-            "id": r.application_number or f"APP-{r.id}",
-            "applicant": r.applicant_name or "—",
-            "loan_type": r.loan_type or "—",
-            "amount": float(r.loan_amount or 0),
-            "lender": lenders_map.get(r.lender_id, "—"),
-            "status": r.stage.value if r.stage else "—",
-            "agent": "—",  # can join User table if needed
-            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "id": row.application_number or f"APP-{row.id}",
+            "applicant": row.applicant_name or "—",
+            "loan_type": row.loan_type or "—",
+            "amount": float(row.loan_amount or 0),
+            "lender": lenders_map.get(row.lender_id, "—"),
+            "status": (
+                row.stage.value
+                if hasattr(row.stage, "value")
+                else str(row.stage) if row.stage is not None else "—"
+            ),
+            "agent": "—",
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
         }
-        for r in rows
+        for row in rows
     ]
 
 

@@ -1,3 +1,4 @@
+
 """
 Workspace builder service.
 
@@ -11,9 +12,12 @@ import re
 import logging
 from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.orm import Session
+from fastapi import HTTPException
 
 from app.models.tenant import Tenant
 from app.models.industry import Industry, TenantIndustry
+from app.models.master import IndustryTemplate
+from app.models.master import IndustryTemplate
 from app.models.industry_workspace import IndustryWorkspace
 from app.services.industry_templates import TEMPLATES
 
@@ -35,6 +39,73 @@ KEYWORD_MAP = [
     (["study abroad", "consultant", "overseas"],                                     "education_consultant_crm", "education"),
 ]
 
+
+
+# Workspace template keys and platform Industry.key values are separate
+# namespaces. Only map templates whose industry is unambiguous.
+WORKSPACE_TEMPLATE_INDUSTRY_KEYS = {
+    "agency_crm": "agencies",
+    "real_estate_crm": "real_estate",
+    "diagnostics_crm": "diagnostics",
+    "retail_crm": "retail",
+    "coaching_institute_crm": "coaching",
+    "college_crm": "higher_education",
+}
+
+
+def resolve_workspace_industry(db: Session, template_key: str) -> str:
+    industry_key = WORKSPACE_TEMPLATE_INDUSTRY_KEYS.get(template_key)
+    if not industry_key:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Workspace template '{template_key}' does not have an explicit, "
+                "supported platform industry mapping. Choose a supported template."
+            ),
+        )
+
+    industry = db.query(Industry).filter(Industry.key == industry_key).first()
+    if not industry:
+        raise HTTPException(404, detail=f"Industry '{industry_key}' was not found.")
+    if not industry.is_active or industry.status != "available":
+        raise HTTPException(409, detail=f"Industry '{industry_key}' is not currently available.")
+
+    active_template = (
+        db.query(IndustryTemplate)
+        .filter(IndustryTemplate.key == industry_key, IndustryTemplate.is_active == True)
+        .first()
+    )
+    if not active_template:
+        raise HTTPException(
+            409,
+            detail=f"No active module template is configured for industry '{industry_key}'.",
+        )
+    return industry_key
+
+
+def validate_workspace_configuration(template: Dict[str, Any], payload: Any) -> None:
+    allowed_modules = {item["key"] for item in template.get("modules", [])}
+    unknown_modules = set(payload.modules.keys()) - allowed_modules
+    if unknown_modules:
+        raise HTTPException(400, detail=f"Unsupported workspace modules: {', '.join(sorted(unknown_modules))}")
+
+    allowed_fields = {item["key"] for item in template.get("fields", [])}
+    unknown_fields = set(payload.fields) - allowed_fields
+    if unknown_fields:
+        raise HTTPException(400, detail=f"Unsupported workspace fields: {', '.join(sorted(unknown_fields))}")
+
+    allowed_automations = {item["key"] for item in template.get("automations", [])}
+    unknown_automations = set(payload.automations) - allowed_automations
+    if unknown_automations:
+        raise HTTPException(400, detail=f"Unsupported workspace automations: {', '.join(sorted(unknown_automations))}")
+
+    allowed_agents = {item["key"] for item in template.get("ai_agents", [])}
+    unknown_agents = set(payload.ai_agents) - allowed_agents
+    if unknown_agents:
+        raise HTTPException(400, detail=f"Unsupported workspace AI agents: {', '.join(sorted(unknown_agents))}")
+
+    if payload.location_type not in {"single", "multi", "franchise"}:
+        raise HTTPException(400, detail="Invalid location type.")
 
 def describe_business(text: str) -> Dict[str, Any]:
     """
@@ -89,13 +160,52 @@ def create_workspace(
     defaults: Dict[str, Any],
     description: Optional[str],
     sample_deals: bool,
+    granted_by: Optional[int] = None,
 ) -> IndustryWorkspace:
-    """Create the IndustryWorkspace row + grant TenantIndustry access."""
+    """Create one active workspace and synchronize tenant industry access."""
+
+    # Re-resolve rather than trusting an industry key supplied by the caller.
+    resolved_industry_key = resolve_workspace_industry(db, template_key)
+    if industry_key != resolved_industry_key:
+        raise HTTPException(400, detail="Workspace template and industry do not match.")
+
+    industry = db.query(Industry).filter(Industry.key == resolved_industry_key).first()
+    if not industry:
+        raise HTTPException(404, detail=f"Industry '{resolved_industry_key}' was not found.")
+
+    subscription = (
+        db.query(TenantIndustry)
+        .filter(
+            TenantIndustry.tenant_id == tenant.id,
+            TenantIndustry.industry_id == industry.id,
+        )
+        .first()
+    )
+    if subscription:
+        subscription.status = "active"
+        subscription.revoked_at = None
+        if granted_by is not None:
+            subscription.granted_by = granted_by
+    else:
+        db.add(TenantIndustry(
+            tenant_id=tenant.id,
+            industry_id=industry.id,
+            granted_by=granted_by,
+            status="active",
+        ))
+
+    tenant.industry = resolved_industry_key
+
+    # Retain previous workspace records, but allow only one active workspace.
+    db.query(IndustryWorkspace).filter(
+        IndustryWorkspace.tenant_id == tenant.id,
+        IndustryWorkspace.is_active == True,
+    ).update({IndustryWorkspace.is_active: False}, synchronize_session=False)
 
     ws = IndustryWorkspace(
         tenant_id=tenant.id,
         template_key=template_key,
-        industry_key=industry_key,
+        industry_key=resolved_industry_key,
         location_type=location_type,
         pipeline_stages=pipeline_stages,
         modules=modules,
@@ -105,26 +215,8 @@ def create_workspace(
         defaults=defaults,
         description=description,
         sample_deals=sample_deals,
+        is_active=True,
     )
     db.add(ws)
-
-    # Grant industry access (idempotent)
-    industry = db.query(Industry).filter(Industry.key == industry_key).first()
-    if industry:
-        exists = (
-            db.query(TenantIndustry)
-            .filter(
-                TenantIndustry.tenant_id == tenant.id,
-                TenantIndustry.industry_id == industry.id,
-            )
-            .first()
-        )
-        if not exists:
-            db.add(TenantIndustry(
-                tenant_id=tenant.id,
-                industry_id=industry.id,
-                status="active",
-            ))
-
     db.flush()
     return ws

@@ -6,14 +6,16 @@ requires authentication; row-level authorization is enforced by the
 service layer and, where relevant, by the `require_re_*` dependencies.
 """
 
-from typing import List, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps_re import require_re_admin, require_re_manager
+from app.api.deps_re import require_re_admin, require_re_manager, require_staff
 from app.core import re_config
 from app.core.deps import get_current_user
+from app.core.industry_gate import require_industry
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.realestate import (
@@ -30,20 +32,26 @@ from app.schemas.realestate import (
     PaymentConfirm, PaymentCreate, PaymentOut,
     ProjectCreate, ProjectOut, ProjectUpdate,
     PropertyCreate, PropertyOut, PropertyUpdate,
-    SiteVisitCreate, SiteVisitOut, SiteVisitUpdate,
+    SiteVisitCreate, SiteVisitFeedback, SiteVisitOut, SiteVisitUpdate,
 )
+from app.schemas.re_owner import ReOwnerCreate, ReOwnerOut, ReOwnerUpdate
 from app.services import (
     re_analytics_service as analytics_service,
     re_dashboard_service as dashboard_service,
     re_deal_service as deal_service,
     re_lead_service as lead_service,
+    re_owner_service as owner_service,
     re_partner_service as partner_service,
     re_payment_service as payment_service,
     re_property_service as property_service,
     re_visit_service as visit_service,
 )
 
-router = APIRouter(prefix="/realestate", tags=["Real Estate CRM"])
+router = APIRouter(
+    prefix="/realestate",
+    tags=["Real Estate CRM"],
+    dependencies=[Depends(require_industry("real_estate"))],
+)
 
 
 # ===========================================================================
@@ -152,26 +160,56 @@ def delete_project(
 # ===========================================================================
 # PROPERTIES
 # ===========================================================================
-@router.get("/properties", response_model=List[PropertyOut], summary="List properties")
+@router.get("/properties", summary="List properties with search, filters and pagination")
 def list_properties(
     status_filter: Optional[str] = Query(None, alias="status"),
     city: Optional[str] = Query(None),
     project_id: Optional[int] = Query(None),
     search: Optional[str] = Query(None),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(500, ge=1, le=1000),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    # Legacy offset pagination remains available for older clients.
+    skip: Optional[int] = Query(None, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=1000),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> List[PropertyOut]:
-    return property_service.list_properties(
+) -> Dict[str, Any]:
+    properties, total = property_service.list_properties(
         db, user,
         status_filter=status_filter,
         city=city,
         project_id=project_id,
         search=search,
-        skip=skip,
-        limit=limit,
+        skip=skip if skip is not None else 0,
+        limit=limit if limit is not None else 500,
+        page=page if skip is None and limit is None else None,
+        page_size=page_size if skip is None and limit is None else None,
     )
+
+    # Convert ORM rows before nesting them in a generic response envelope.
+    items = [
+        PropertyOut.model_validate(prop).model_dump(mode="json")
+        for prop in properties
+    ]
+    effective_page_size = limit if limit is not None else page_size
+    effective_page = (
+        (skip // effective_page_size) + 1
+        if skip is not None and limit is not None
+        else page
+    )
+    total_pages = (total + effective_page_size - 1) // effective_page_size if total else 0
+
+    return {
+        "items": items,
+        "meta": {
+            "total": total,
+            "page": effective_page,
+            "page_size": effective_page_size,
+            "total_pages": total_pages,
+            "has_next": effective_page < total_pages,
+            "has_previous": effective_page > 1,
+        },
+    }
 
 
 @router.post(
@@ -242,6 +280,111 @@ def delete_property(
 ) -> None:
     if not property_service.delete_property(db, user, property_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Property not found.")
+
+
+
+# ===========================================================================
+# OWNERS
+# ===========================================================================
+@router.get("/owners", summary="List property owners with search, filters and pagination")
+def list_owners(
+    search: Optional[str] = Query(None, description="Search name, phone, email, city or locality"),
+    status_filter: Optional[str] = Query(None, alias="status", description="active, inactive, or omit for all owners"),
+    city: Optional[str] = Query(None),
+    locality: Optional[str] = Query(None),
+    assigned_agent_id: Optional[int] = Query(None, gt=0),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    # Legacy offset pagination remains available for older clients.
+    skip: Optional[int] = Query(None, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    result = owner_service.list_owners(
+        db=db,
+        user=user,
+        search=search,
+        status_filter=status_filter,
+        city=city,
+        locality=locality,
+        assigned_agent_id=assigned_agent_id,
+        page=page,
+        page_size=page_size,
+        skip=skip,
+        limit=limit,
+    )
+
+    # Convert SQLAlchemy ORM instances to Pydantic-compatible dictionaries
+    # before returning the paginated envelope. This avoids serialization
+    # errors for ORM objects nested inside a generic Dict[str, Any].
+    return {
+        "items": [
+            ReOwnerOut.model_validate(owner).model_dump(mode="json")
+            for owner in result["items"]
+        ],
+        "meta": result["meta"],
+    }
+
+
+@router.post(
+    "/owners",
+    response_model=ReOwnerOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a property owner",
+)
+def create_owner(
+    payload: ReOwnerCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ReOwnerOut:
+    return owner_service.create_owner(
+        db=db,
+        user=user,
+        payload=payload,
+    )
+
+
+@router.get("/owners/{owner_id}", response_model=ReOwnerOut, summary="Get property owner details")
+def get_owner(
+    owner_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ReOwnerOut:
+    return owner_service.get_owner(
+        db=db,
+        user=user,
+        owner_id=owner_id,
+    )
+
+
+@router.patch("/owners/{owner_id}", response_model=ReOwnerOut, summary="Update a property owner")
+def update_owner(
+    owner_id: int,
+    payload: ReOwnerUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ReOwnerOut:
+    return owner_service.update_owner(
+        db=db,
+        user=user,
+        owner_id=owner_id,
+        payload=payload,
+    )
+
+
+@router.delete("/owners/{owner_id}", summary="Deactivate a property owner")
+def deactivate_owner(
+    owner_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    owner_service.deactivate_owner(
+        db=db,
+        user=user,
+        owner_id=owner_id,
+    )
+    return {"message": "Owner deactivated successfully."}
 
 
 # ===========================================================================
@@ -524,26 +667,60 @@ def book_deal(
 # ===========================================================================
 # SITE VISITS
 # ===========================================================================
-@router.get("/site-visits", response_model=List[SiteVisitOut], summary="List site visits")
+@router.get("/site-visits", summary="List site visits with server-side filtering and pagination")
 def list_site_visits(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    search: Optional[str] = Query(None, max_length=200),
     status_filter: Optional[str] = Query(None, alias="status"),
+    agent_name: Optional[str] = Query(None, max_length=255),
+    interest: Optional[int] = Query(None, ge=1, le=5),
+    scheduled_from: Optional[datetime] = Query(None),
+    scheduled_to: Optional[datetime] = Query(None),
+    upcoming_only: bool = Query(False),
+    sort_by: str = Query("scheduled_at", pattern="^(scheduled_at|created_at|interest|customer|property)$"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     deal_id: Optional[int] = Query(None),
     property_id: Optional[int] = Query(None),
     client_id: Optional[int] = Query(None),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(500, ge=1, le=1000),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> List[SiteVisitOut]:
-    return visit_service.list_visits(
-        db, user,
+) -> dict:
+    """Return the caller's visible site visits using database-side query operations."""
+    if scheduled_from is not None and scheduled_to is not None and scheduled_from >= scheduled_to:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="scheduled_to must be later than scheduled_from.",
+        )
+
+    result = visit_service.list_visits_paginated(
+        db,
+        user,
+        page=page,
+        page_size=page_size,
+        search=search,
         status_filter=status_filter,
+        agent_name=agent_name,
+        interest=interest,
+        scheduled_from=scheduled_from,
+        scheduled_to=scheduled_to,
+        upcoming_only=upcoming_only,
+        sort_by=sort_by,
+        sort_order=sort_order,
         deal_id=deal_id,
         property_id=property_id,
         client_id=client_id,
-        skip=skip,
-        limit=limit,
     )
+
+    # Convert SQLAlchemy ORM rows to JSON-compatible Pydantic data before
+    # nesting them inside the generic paginated response dictionary.
+    return {
+        "items": [
+            SiteVisitOut.model_validate(visit).model_dump(mode="json")
+            for visit in result["items"]
+        ],
+        "meta": result["meta"],
+    }
 
 
 @router.post(
@@ -571,6 +748,21 @@ def update_site_visit(
     if not visit:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Site visit not found.")
     return visit
+
+
+@router.delete(
+    "/site-visits/{visit_id}",
+    summary="Delete a site visit",
+)
+def delete_site_visit(
+    visit_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    deleted = visit_service.delete_visit(db, user, visit_id)
+    if not deleted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Site visit not found.")
+    return {"message": "Site visit deleted successfully."}
 
 
 @router.post(
@@ -614,7 +806,7 @@ def check_out(
 )
 def submit_feedback(
     visit_id: int,
-    payload: SiteVisitUpdate,
+    payload: SiteVisitFeedback,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> SiteVisitOut:
@@ -749,18 +941,54 @@ def verify_document(
 def create_loan(
     payload: LoanCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
 ) -> LoanOut:
-    from app.models.realestate import ReLoan
-    loan = ReLoan(
-        tenant_id=user.tenant_id,
-        owner_id=user.id,
-        **payload.model_dump(),
+    """Create a home-loan application for a deal the staff member can access."""
+    from app.core.re_scope import apply_user_scope
+    from app.models.realestate import ReDeal, ReLoan
+
+    # Respect tenant and deal-assignment visibility: executives can only
+    # create loans against their own deals; managers/admins see their tenant.
+    deal = (
+        apply_user_scope(
+            db.query(ReDeal),
+            ReDeal,
+            user,
+            owner_field="agent_id",
+        )
+        .filter(ReDeal.id == payload.deal_id)
+        .first()
     )
-    db.add(loan)
-    db.commit()
-    db.refresh(loan)
-    return loan
+    if deal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Deal not found.")
+
+    # The loan's client must come from the linked deal. If the caller supplies
+    # client_id, accept it only when it matches that deal's client.
+    if payload.client_id is not None and payload.client_id != deal.client_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The selected client does not match the linked deal.",
+        )
+
+    loan = ReLoan(
+        tenant_id=deal.tenant_id,
+        deal_id=deal.id,
+        client_id=deal.client_id,
+        bank=payload.bank,
+        amount=payload.amount,
+        officer=payload.officer,
+        notes=payload.notes,
+        owner_id=user.id,
+    )
+
+    try:
+        db.add(loan)
+        db.commit()
+        db.refresh(loan)
+        return loan
+    except Exception:
+        db.rollback()
+        raise
 
 
 # ===========================================================================
@@ -879,3 +1107,4 @@ def delete_assignment_rule(
 ) -> None:
     if not partner_service.delete_assignment_rule(db, user, rule_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rule not found.")
+    

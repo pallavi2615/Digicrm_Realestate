@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from typing import List
 
 from app.db.database import get_db
-from app.core.deps import get_current_user
 from app.core.permissions import require_role
 from app.core.constants import SUPER_ADMIN_ROLE, ADMIN_ROLE
 from app.models.user import User
@@ -31,13 +30,17 @@ from app.schemas.industry_workspace import (
     WorkspaceOut,
 )
 from app.services.industry_templates import list_templates, get_template
-from app.services.workspace_service import describe_business, create_workspace
+from app.services.workspace_service import (
+    describe_business,
+    create_workspace,
+    resolve_workspace_industry,
+    validate_workspace_configuration,
+)
 
 
 router = APIRouter(prefix="/workspace", tags=["Industry Workspace"])
 
 
-# ─── Step 1 ────────────────────────────────────────────────
 @router.post("/describe", response_model=DescribeBusinessResponse)
 def describe(
     payload: DescribeBusinessRequest,
@@ -47,22 +50,33 @@ def describe(
     return DescribeBusinessResponse(**result)
 
 
-# ─── Step 2 ────────────────────────────────────────────────
 @router.get("/templates", response_model=List[TemplateCard])
 def templates(
     user: User = Depends(require_role(SUPER_ADMIN_ROLE, ADMIN_ROLE)),
+    db: Session = Depends(get_db),
 ):
-    return list_templates()
+    # Expose only templates with a verified, available platform industry.
+    available = []
+    for item in list_templates():
+        try:
+            resolve_workspace_industry(db, item["key"])
+        except HTTPException:
+            continue
+        available.append(item)
+    return available
 
 
 @router.get("/templates/{key}", response_model=TemplateGraph)
 def template_detail(
     key: str,
     user: User = Depends(require_role(SUPER_ADMIN_ROLE, ADMIN_ROLE)),
+    db: Session = Depends(get_db),
 ):
     tpl = get_template(key)
     if not tpl:
         raise HTTPException(404, f"Template '{key}' not found")
+    resolve_workspace_industry(db, key)
+
     return TemplateGraph(
         template_key=key,
         label=tpl["label"],
@@ -77,15 +91,17 @@ def template_detail(
     )
 
 
-# ─── Step 5a: Preview ──────────────────────────────────────
 @router.post("/preview", response_model=PreviewResponse)
 def preview(
     payload: CreateWorkspaceRequest,
     user: User = Depends(require_role(SUPER_ADMIN_ROLE, ADMIN_ROLE)),
+    db: Session = Depends(get_db),
 ):
     tpl = get_template(payload.template_key)
     if not tpl:
         raise HTTPException(404, f"Template '{payload.template_key}' not found")
+    resolve_workspace_industry(db, payload.template_key)
+    validate_workspace_configuration(tpl, payload)
 
     location_labels = {
         "single": "Single location",
@@ -105,7 +121,6 @@ def preview(
     )
 
 
-# ─── Step 5b: Create ──────────────────────────────────────
 @router.post("/create", response_model=WorkspaceOut, status_code=201)
 def create(
     payload: CreateWorkspaceRequest,
@@ -124,14 +139,20 @@ def create(
     if not tpl:
         raise HTTPException(404, f"Template '{payload.template_key}' not found")
 
-    # Build the modules list into a dict for storage
-    modules_dict = {k: bool(v) for k, v in payload.modules.items()}
+    validate_workspace_configuration(tpl, payload)
+    industry_key = resolve_workspace_industry(db, payload.template_key)
+
+    # Store only keys belonging to this selected workspace template.
+    modules_dict = {
+        item["key"]: bool(payload.modules.get(item["key"], item.get("enabled", False)))
+        for item in tpl.get("modules", [])
+    }
 
     ws = create_workspace(
         db,
         tenant=tenant,
         template_key=payload.template_key,
-        industry_key=tpl["category"] or "general",
+        industry_key=industry_key,
         location_type=payload.location_type,
         pipeline_stages=[s.model_dump() for s in payload.pipeline_stages],
         modules=modules_dict,
@@ -141,13 +162,13 @@ def create(
         defaults=payload.defaults,
         description=payload.description,
         sample_deals=payload.sample_deals,
+        granted_by=user.id,
     )
     db.commit()
     db.refresh(ws)
     return ws
 
 
-# ─── Read current workspace ──────────────────────────────
 @router.get("/me", response_model=WorkspaceOut | None)
 def my_workspace(
     user: User = Depends(require_role(SUPER_ADMIN_ROLE, ADMIN_ROLE)),
@@ -155,6 +176,7 @@ def my_workspace(
 ):
     if not user.tenant_id:
         return None
+
     ws = (
         db.query(IndustryWorkspace)
         .filter(

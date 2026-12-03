@@ -131,6 +131,7 @@ class ReProperty(Base):
     images = Column(JSON, default=list)
 
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    re_owner_id = Column(Integer, ForeignKey("re_owners.id", ondelete="SET NULL"), nullable=True, index=True)
     is_active = Column(Boolean, default=True)
     custom_fields = Column(JSON, default=dict)
 
@@ -138,6 +139,7 @@ class ReProperty(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     project = relationship("ReProject", back_populates="properties")
+    property_owner = relationship("ReOwner", back_populates="properties", foreign_keys=[re_owner_id])
     deals = relationship("ReDeal", back_populates="property")
     site_visits = relationship("ReSiteVisit", back_populates="property")
 
@@ -154,6 +156,17 @@ class ReClient(Base):
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
     uuid = Column(UUID(as_uuid=True), unique=True, nullable=False, default=uuid.uuid4, index=True)
+
+    # Optional link to the shared CRM Lead. Keep the legacy ReClient record
+    # because existing Real Estate deals, visits, and follow-ups reference it.
+    # A shared Lead can have at most one Real Estate profile.
+    lead_id = Column(
+        Integer,
+        ForeignKey("leads.id", ondelete="SET NULL"),
+        nullable=True,
+        unique=True,
+        index=True,
+    )
 
     full_name = Column(String(255), nullable=False)
     phone = Column(String(20), index=True)
@@ -203,6 +216,7 @@ class ReClient(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     followups = relationship("ReFollowup", back_populates="client", cascade="all, delete-orphan")
+    shared_lead = relationship("Lead", foreign_keys=[lead_id])
 
 
 # ===========================================================================

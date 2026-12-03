@@ -901,7 +901,10 @@ def list_industry_templates(
     """
     industries = (
         db.query(Industry)
-        .filter(Industry.is_active == True)
+        .filter(
+            Industry.is_active.is_(True),
+            Industry.status == "available",
+        )
         .order_by(Industry.order_index, Industry.name)
         .all()
     )
@@ -989,6 +992,12 @@ def create_tenant_with_admin_user(payload: TenantCreateWithAdmin, admin: User = 
         db.commit()
         db.refresh(tenant)
         db.refresh(admin_user)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(500, f"Failed to create tenant: {str(e)}")
@@ -1040,47 +1049,182 @@ def final_launch_superadmin(tenant_id: int, db: Session = Depends(get_db), curre
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     if not tenant:
         raise HTTPException(404, "Tenant not found")
-    
+
     config = tenant.launch_config or {}
-    if not config.get("step1") or not config.get("step2") or not config.get("step3"):
-        raise HTTPException(400, "Incomplete form")
+    step1 = config.get("step1") or {}
+    step2 = config.get("step2") or {}
+    step3 = config.get("step3") or {}
+    if not step1 or not step2 or not step3:
+        raise HTTPException(status_code=400, detail="Incomplete form")
 
-    step1 = config.get("step1", {})
-    step2 = config.get("step2", {})
-    step3 = config.get("step3", {})
-    step5 = config.get("step5", {})
+    industry_key = step2.get("industry")
+    if not industry_key:
+        raise HTTPException(status_code=400, detail="Industry is required")
 
-    tenant.base_currency = step1.get("currency") 
+    template = (
+        db.query(IndustryTemplate)
+        .filter(
+            IndustryTemplate.key == industry_key,
+            IndustryTemplate.is_active == True,
+        )
+        .first()
+    )
+    if not template:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Active industry template not found: {industry_key}",
+        )
+
+    allowed_keys = {
+        item.module_key
+        for item in (template.modules or [])
+        if item.module_key
+    }
+    requested_keys = set(step3.get("modules") or [])
+    if not requested_keys:
+        raise HTTPException(
+            status_code=400,
+            detail="Select at least one module before continuing",
+        )
+
+    disallowed = requested_keys - allowed_keys
+    if disallowed:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "Selected modules are not available for this industry",
+                "modules": sorted(disallowed),
+            },
+        )
+
+    allowed_modules = (
+        db.query(ModuleMaster)
+        .filter(
+            ModuleMaster.is_active == True,
+            ModuleMaster.key.in_(allowed_keys),
+        )
+        .all()
+    )
+    module_map = {module.key: module for module in allowed_modules}
+
+    missing = requested_keys - set(module_map)
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "One or more selected modules are inactive or unavailable",
+                "modules": sorted(missing),
+            },
+        )
+
+    # Resolve dependencies recursively, without crossing the industry allowlist.
+    selected_keys = set(requested_keys)
+    pending = list(selected_keys)
+    while pending:
+        module_key = pending.pop()
+        module = module_map.get(module_key)
+        if not module:
+            continue
+
+        for dependency in (module.dependencies or []):
+            if dependency not in allowed_keys:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Module '{module_key}' depends on '{dependency}', but that module "
+                        "is not included in this industry's template."
+                    ),
+                )
+
+            if dependency not in module_map:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Module '{module_key}' depends on inactive or missing module "
+                        f"'{dependency}'. Please check the industry template."
+                    ),
+                )
+
+            if dependency not in selected_keys:
+                selected_keys.add(dependency)
+                pending.append(dependency)
+
+    industry = (
+        db.query(Industry)
+        .filter(
+            Industry.key == industry_key,
+            Industry.is_active == True,
+        )
+        .first()
+    )
+    if not industry:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Active industry not found: {industry_key}",
+        )
+
+    step5 = config.get("step5") or {}
+    tenant.base_currency = step1.get("currency")
     tenant.timezone = step1.get("timezone")
     tenant.language = step1.get("language")
-    tenant.industry = step2.get("industry")
+    tenant.industry = industry_key
+    # Keep the legacy industry_template field synchronized with the
+    # canonical industry key used by qualification and industry-aware logic.
+    tenant.industry_template = industry_key
     tenant.business_type = step2.get("business_type")
-
-    selected_keys = set(step3.get("modules", []))
-    all_modules = db.query(ModuleMaster).all()
-    for m in all_modules:
-        if m.parent_key in selected_keys:
-            selected_keys.add(m.key)
-    tenant.enabled_modules = list(selected_keys)
+    tenant.enabled_modules = sorted(selected_keys)
 
     enabled_features = {}
-    for m_key in selected_keys:
-        module = db.query(ModuleMaster).filter(ModuleMaster.key == m_key).first()
-        if module and module.category != "group":
-            feats = db.query(FeatureMaster).filter(FeatureMaster.module_id == module.id).all()
-            enabled_features[m_key] = [f.key for f in feats]
+    selected_modules = (
+        db.query(ModuleMaster)
+        .filter(
+            ModuleMaster.key.in_(selected_keys),
+            ModuleMaster.is_active == True,
+        )
+        .all()
+    )
+    for module in selected_modules:
+        if module.category != "group":
+            features = (
+                db.query(FeatureMaster)
+                .filter(
+                    FeatureMaster.module_id == module.id,
+                    FeatureMaster.is_active == True,
+                )
+                .all()
+            )
+            enabled_features[module.key] = [feature.key for feature in features]
     tenant.enabled_features = enabled_features
 
     custom_stages = step5.get("pipeline_stages", [])
-    if not tenant.settings:
-        tenant.settings = {}
-    tenant.settings["pipeline_stages"] = custom_stages
+    settings = copy.deepcopy(tenant.settings or {})
+    settings["pipeline_stages"] = custom_stages
+    tenant.settings = settings
     flag_modified(tenant, "settings")
+
+    industry_link = (
+        db.query(TenantIndustry)
+        .filter(
+            TenantIndustry.tenant_id == tenant.id,
+            TenantIndustry.industry_id == industry.id,
+        )
+        .first()
+    )
+    if industry_link:
+        industry_link.status = "active"
+    else:
+        db.add(
+            TenantIndustry(
+                tenant_id=tenant.id,
+                industry_id=industry.id,
+                granted_by=current_user.id,
+                status="active",
+            )
+        )
 
     tenant.is_onboarded = True
     db.commit()
     return {"status": "success", "message": "Workspace launched successfully", "redirect_url": "/dashboard"}
-
 # ============================================================
 # RESEND WELCOME
 # ============================================================

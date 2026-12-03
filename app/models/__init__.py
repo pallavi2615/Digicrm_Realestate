@@ -52,6 +52,7 @@ from app.models.realestate import (
     ReProperty,
     ReSiteVisit,
 )
+from app.models.re_owner import ReOwner
 from .industry_workspace import IndustryWorkspace
 from .wallet import Wallet, WalletTransaction
 from .digiverify import VerificationCheck
@@ -59,6 +60,10 @@ from .system_setting import SystemSettings
 from app.models.lead_schedule import LeadSchedule
 from app.models.tenant_feature import TenantFeature 
 from app.models.launch_config import LaunchConfiguration
+from app.models.lead_qualification import (
+    LeadQualificationForm,
+    LeadQualificationResponse,
+)
 
 
 __all__ = [
@@ -137,10 +142,13 @@ __all__ = [
     "ReProject",
     "ReProperty",
     "ReSiteVisit",
+    "ReOwner",
     "IndustryWorkspace",  
     "Wallet", 
     "WalletTransaction" , 
     "VerificationCheck",
     "SystemSettings",
     "LaunchConfiguration",
+    "LeadQualificationForm",
+    "LeadQualificationResponse",
 ]

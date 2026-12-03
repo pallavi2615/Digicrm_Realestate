@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Text, DateTime, Date,
-    ForeignKey, JSON, Numeric
+    ForeignKey, JSON, Numeric, UniqueConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID   # ← ⭐ ADD THIS LINE
 from sqlalchemy.sql import func
@@ -11,6 +11,10 @@ import uuid
 
 class Lead(Base):
     __tablename__ = "leads"
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "email", name="uq_leads_tenant_email"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
@@ -25,7 +29,7 @@ class Lead(Base):
 
     # Basic
     name = Column(String(200))
-    email = Column(String(255), unique=True, nullable=False)
+    email = Column(String(255), nullable=True, index=True)
     phone = Column(String(20), index=True)
     company_name = Column(String(255))
     designation = Column(String(150))

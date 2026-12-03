@@ -7,7 +7,7 @@ from decimal import Decimal
 # ============ CREATE ============
 class LeadCreate(BaseModel):
     name: Optional[str] = None
-    email: EmailStr   
+    email: Optional[EmailStr] = None
     phone: Optional[str] = None
     company: Optional[str] = None
     company_name: Optional[str] = None
