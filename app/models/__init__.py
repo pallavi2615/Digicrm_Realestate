@@ -3,6 +3,21 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.audit_log import AuditLog
 from app.models.lead import Lead
+from app.models.site_visit import SiteVisit
+from app.models.lead_activity import LeadActivity, LeadAssignmentHistory
+from app.models.communication_integration import (
+    TenantCommunicationIntegration,
+    DialShreeAgentMapping,
+    ExternalLeadMapping,
+)
+from app.models.communication_activity import CommunicationActivity
+from app.models.email_template import EmailTemplate
+from app.models.tenant_email_sync_state import TenantEmailSyncState
+from app.models.taskvocal_webhook_event import TaskVocalWebhookEvent
+from app.models.platform_communication_integration import (
+    PlatformCommunicationIntegration,
+)
+from app.models.greeter_agent_mapping import GreeterAgentMapping
 from app.models.proposal import Proposal
 from app.models.proposal_template import ProposalTemplate
 from app.models.webhook_retry_settings import WebhookRetrySettings
@@ -64,13 +79,32 @@ from app.models.lead_qualification import (
     LeadQualificationForm,
     LeadQualificationResponse,
 )
-
+from app.models.communication_integration import (
+    TenantCommunicationIntegration,
+    DialShreeAgentMapping,
+    ExternalLeadMapping,
+)
+from app.models.communication_activity import CommunicationActivity
+from app.models.lead_channel_preference import (
+    LeadChannelPreference,
+    LeadChannelPreferenceHistory,
+)
 
 __all__ = [
     "Tenant",
     "User",
     "AuditLog",
     "Lead",
+    "SiteVisit",
+    "LeadActivity",
+    "LeadAssignmentHistory",
+    "TenantCommunicationIntegration",
+    "DialShreeAgentMapping",
+    "ExternalLeadMapping",
+    "CommunicationActivity",
+    "EmailTemplate",
+    "TenantEmailSyncState",
+    "TaskVocalWebhookEvent",
     "Proposal",
     "ProposalTemplate",
     "WebhookRetrySettings", 
@@ -120,10 +154,10 @@ __all__ = [
     "CreatorProfile", 
     "BrandCampaign",
     "CampaignApplication", 
-    "BrandDeal", 
+    "BrandDeal",
     "DealDeliverable",
     "DealComment", 
-    "DealInvoice", 
+    "DealInvoice",
     "CreatorBrief",
     "EducationSetup", 
     "EduBranch", 
@@ -151,4 +185,12 @@ __all__ = [
     "LaunchConfiguration",
     "LeadQualificationForm",
     "LeadQualificationResponse",
+    "TenantCommunicationIntegration",
+    "DialShreeAgentMapping",
+    "ExternalLeadMapping",
+    "CommunicationActivity",
+    "PlatformCommunicationIntegration",
+    "GreeterAgentMapping",
+    "LeadChannelPreference",
+    "LeadChannelPreferenceHistory",
 ]

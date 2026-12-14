@@ -15,8 +15,7 @@
 # import smtplib
 # from datetime import date, datetime, time, timedelta, timezone
 # from decimal import Decimal
-# from email.message import EmailMessage
-# from enum import Enum
+# # from enum import Enum
 # from importlib import import_module
 # from typing import Any, Optional
 # from xml.sax.saxutils import escape
@@ -26,7 +25,6 @@
 # from sqlalchemy.orm import Session, joinedload
 
 # from app.services.report_registry import REPORTS, Col, ReportDef
-
 # MAX_PAGE_SIZE = 200
 # EXPORT_HARD_CAP = 50_000
 # REPORT_TZ = ZoneInfo(os.getenv("REPORT_TZ", "Asia/Kolkata"))
@@ -394,7 +392,6 @@ from __future__ import annotations
 import csv
 import io
 import os
-import smtplib
 
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -417,6 +414,8 @@ from app.core.constants import (
 from app.core.scoping import _team_user_ids
 from app.models.user import User
 from app.services.report_registry import REPORTS, Col, ReportDef
+from app.services.tenant_email_service import get_tenant_smtp_config
+from app.utils.email import send_tenant_email
 
 
 MAX_PAGE_SIZE = 200
@@ -1322,75 +1321,61 @@ def send_email(
     subject: str,
     body: str,
     attachment: tuple[str, str, bytes],
-):
-    host = os.getenv("SMTP_HOST")
-
-    if not host:
-        raise RuntimeError(
-            "SMTP_HOST is not configured"
-        )
+    smtp_config: dict,
+) -> None:
+    """Send a scheduled report using the explicitly supplied tenant SMTP."""
+    recipients = [
+        str(address).strip()
+        for address in (to or [])
+        if address and str(address).strip()
+    ]
+    if not recipients:
+        raise ReportError("Scheduled report has no valid recipient email addresses")
 
     name, mime, data = attachment
-
-    msg = EmailMessage()
-
-    msg["From"] = os.getenv(
-        "SMTP_FROM",
-        os.getenv("SMTP_USER", "reports@localhost"),
+    delivered = send_tenant_email(
+        to_email=", ".join(recipients),
+        subject=subject,
+        html_body=f"<p>{escape(body)}</p>",
+        text_body=body,
+        smtp_config=smtp_config,
+        attachment=(name, mime, data),
     )
-
-    msg["To"] = ", ".join(to)
-    msg["Subject"] = subject
-
-    msg.set_content(body)
-
-    maintype, subtype = mime.split(";")[0].split("/")
-
-    msg.add_attachment(
-        data,
-        maintype=maintype,
-        subtype=subtype,
-        filename=name,
-    )
-
-    with smtplib.SMTP(
-        host,
-        int(os.getenv("SMTP_PORT", "587")),
-    ) as s:
-
-        s.starttls()
-
-        if os.getenv("SMTP_USER"):
-            s.login(
-                os.getenv("SMTP_USER"),
-                os.getenv("SMTP_PASSWORD", ""),
-            )
-
-        s.send_message(msg)
+    if not delivered:
+        raise ReportError("Scheduled report email could not be delivered using tenant SMTP")
 
 
 def deliver_scheduled(db: Session, sched) -> None:
-    """Generate + email one ScheduledExport. Raises on failure."""
-
+    """Generate and email one ScheduledExport using its tenant's verified SMTP."""
     from app.models.reports_module import SavedReport
+
+    tenant_id = getattr(sched, "tenant_id", None)
+    if not tenant_id:
+        raise ReportError("Scheduled export is not associated with a tenant")
 
     sr = (
         db.query(SavedReport)
         .filter(
             SavedReport.id == sched.saved_report_id,
-            SavedReport.tenant_id == sched.tenant_id,
+            SavedReport.tenant_id == tenant_id,
         )
         .first()
     )
-
     if not sr:
-        raise ReportError(
-            "Saved report no longer exists"
-        )
+        raise ReportError("Saved report no longer exists for this tenant")
 
     schedule_owner = db.query(User).filter(User.id == sched.owner_id).first()
     if not schedule_owner:
         raise ReportError("Scheduled report owner no longer exists")
+    if schedule_owner.tenant_id != tenant_id:
+        raise ReportError("Scheduled report owner does not belong to this tenant")
+
+    # Only verified, enabled SMTP credentials belonging to this tenant are used.
+    # There is deliberately no fallback to platform SMTP.
+    try:
+        smtp_config = get_tenant_smtp_config(db, tenant_id)
+    except Exception as exc:
+        raise ReportError(f"Tenant SMTP is unavailable: {exc}") from exc
 
     data, mime, name = export_file(
         db,
@@ -1409,10 +1394,11 @@ def deliver_scheduled(db: Session, sched) -> None:
         f"Report: {sr.name}",
         f"Attached is your {sched.frequency} export of '{sr.name}'.",
         (name, mime, data),
+        smtp_config,
     )
 
+    # Advance the schedule only after successful delivery.
     sched.last_run_at = datetime.now(timezone.utc)
-
     db.commit()
 
 

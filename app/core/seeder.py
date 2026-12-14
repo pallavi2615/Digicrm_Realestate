@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
+from app.models.industry import Industry
 from app.models.master import (
     IndustryTemplate,
     IndustryTemplateModule,
@@ -80,6 +81,37 @@ DEFAULT_INDUSTRIES = [
         ],
     },
     {
+        "key": "service",
+        "label": "Service CRM",
+        # Service uses shared CRM modules only; it has no industry workspace.
+        "modules": [
+            "crm_core",
+            "leads",
+            "contacts",
+            "companies",
+            "pipeline",
+            "lead_sources",
+            "proposals",
+            "followups",
+            "crm_site_visits",
+            "payments",
+            "whatsapp",
+            "tickets",
+            "tasks",
+            "calendar",
+            "reports",
+        ],
+        "stages": [
+            "New",
+            "Contacted",
+            "Qualified",
+            "Proposal Sent",
+            "Negotiation",
+            "Won",
+            "Lost",
+        ],
+    },
+    {
         "key": "healthcare",
         "label": "Healthcare / Clinic",
         "modules": [
@@ -147,6 +179,39 @@ def _sync_real_estate_modules(
             )
 
 
+def _sync_service_modules(
+    db: Session,
+    template: IndustryTemplate,
+    desired_module_keys: list[str],
+) -> None:
+    """Keep the Service template limited to its shared CRM module set."""
+    existing_rows = (
+        db.query(IndustryTemplateModule)
+        .filter(IndustryTemplateModule.template_id == template.id)
+        .all()
+    )
+
+    desired_keys = set(desired_module_keys)
+    retained_keys: set[str] = set()
+
+    for row in existing_rows:
+        if row.module_key not in desired_keys or row.module_key in retained_keys:
+            db.delete(row)
+            continue
+        retained_keys.add(row.module_key)
+        row.is_default = True
+
+    for module_key in desired_module_keys:
+        if module_key not in retained_keys:
+            db.add(
+                IndustryTemplateModule(
+                    template_id=template.id,
+                    module_key=module_key,
+                    is_default=True,
+                )
+            )
+
+
 def _sync_real_estate_stages(
     db: Session,
     template: IndustryTemplate,
@@ -186,6 +251,44 @@ def _sync_real_estate_stages(
                 sort_order=index,
             )
         )
+
+
+def _seed_service_industry_catalog(db: Session) -> None:
+    """Register Service for Super Admin tenant creation without publishing it."""
+    industry = (
+        db.query(Industry)
+        .filter(Industry.key == "service")
+        .first()
+    )
+
+    if industry is None:
+        industry = Industry(
+            key="service",
+            name="Service CRM",
+            description=(
+                "Shared CRM workspace for service businesses and internal sales teams."
+            ),
+            icon="briefcase-business",
+            price=0,
+            currency="INR",
+            is_active=True,
+            is_public=False,
+            order_index=999,
+            status="available",
+            category="professional_services",
+        )
+        db.add(industry)
+        db.flush()
+        print("➕ Added Service to the platform industry catalogue.")
+        return
+
+    # Preserve any existing description, icon, pricing, and ordering metadata.
+    # Keep this internal-only industry selectable by Super Admin tenant creation.
+    industry.is_active = True
+    industry.status = "available"
+    industry.is_public = False
+    if not industry.name:
+        industry.name = "Service CRM"
 
 
 def seed_industries() -> None:
@@ -229,8 +332,16 @@ def seed_industries() -> None:
                     )
                 continue
 
-            # Keep existing non-Real-Estate industry configurations untouched.
-            if ind_data["key"] == "real_estate":
+            # Keep existing non-target industry configurations untouched.
+            if ind_data["key"] == "service":
+                template.label = ind_data["label"]
+                template.is_active = True
+                _sync_service_modules(
+                    db,
+                    template,
+                    ind_data["modules"],
+                )
+            elif ind_data["key"] == "real_estate":
                 template.label = ind_data["label"]
                 template.is_active = True
                 _sync_real_estate_modules(
@@ -243,6 +354,8 @@ def seed_industries() -> None:
                     template,
                     ind_data["stages"],
                 )
+
+        _seed_service_industry_catalog(db)
 
         db.commit()
         print("✅ Industry seeding completed successfully.")

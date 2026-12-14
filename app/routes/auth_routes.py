@@ -111,8 +111,13 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
-    # ⭐ FORCE FALSE: Normal tenant users seedha dashboard jayenge
-    needs_onboarding = False
+    # Admins of tenants that have not completed CRM setup must enter the
+    # onboarding wizard. Regular tenant users do not manage workspace setup.
+    needs_onboarding = bool(
+        tenant
+        and user.role in ("admin", "super_admin")
+        and not tenant.is_onboarded
+    )
 
     webhook_url = None
     if tenant and tenant.webhook_id:

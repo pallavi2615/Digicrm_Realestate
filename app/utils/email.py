@@ -1,9 +1,16 @@
+import logging
 import smtplib
+import ssl
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from typing import Optional
+from email.mime.base import MIMEBase
+from email import encoders
+from typing import Any, Mapping, Optional
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+DEFAULT_SMTP_TIMEOUT = 20
 
 
 def send_email(
@@ -37,6 +44,198 @@ def send_email(
     except Exception as e:
         print(f"[EMAIL ERROR] {e}")
         return False
+
+
+
+def _tenant_smtp_values(smtp_config: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate and normalize explicitly supplied tenant SMTP credentials.
+
+    Expected keys: host, port, username, password, encryption, from_email,
+    and optional from_name. Encryption accepts tls/starttls, ssl/smtps, none.
+    This helper intentionally does not read platform SMTP settings.
+    """
+    if not isinstance(smtp_config, Mapping):
+        raise ValueError("Tenant SMTP configuration is required.")
+
+    encryption = str(smtp_config.get("encryption", "tls")).strip().lower()
+    if encryption in {"tls", "starttls"}:
+        use_tls, use_ssl = True, False
+    elif encryption in {"ssl", "smtps"}:
+        use_tls, use_ssl = False, True
+    elif encryption in {"none", "plain"}:
+        use_tls, use_ssl = False, False
+    else:
+        raise ValueError("Unsupported SMTP encryption mode.")
+
+    host = str(smtp_config.get("host") or "").strip()
+    username = str(smtp_config.get("username") or "").strip()
+    password = smtp_config.get("password")
+    from_email = str(smtp_config.get("from_email") or username).strip()
+    from_name = str(smtp_config.get("from_name") or "").strip()
+
+    try:
+        port = int(smtp_config.get("port") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("A valid SMTP port is required.")
+
+    if not host:
+        raise ValueError("SMTP host is required.")
+    if not 1 <= port <= 65535:
+        raise ValueError("A valid SMTP port is required.")
+    if not username or not isinstance(password, str) or not password:
+        raise ValueError("Tenant SMTP username and password are required.")
+    if not from_email:
+        raise ValueError("Tenant sender email is required.")
+    if use_ssl and use_tls:
+        raise ValueError("Choose either SSL or STARTTLS, not both.")
+
+    return {
+        "host": host,
+        "port": port,
+        "username": username,
+        "password": password,
+        "use_ssl": use_ssl,
+        "use_tls": use_tls,
+        "from_email": from_email,
+        "from_name": from_name,
+    }
+
+
+def _connect_tenant_smtp(config: Mapping[str, Any]):
+    """Open and authenticate an SMTP connection for a tenant."""
+    context = ssl.create_default_context()
+    if config["use_ssl"]:
+        server = smtplib.SMTP_SSL(
+            config["host"], config["port"], timeout=DEFAULT_SMTP_TIMEOUT,
+            context=context,
+        )
+    else:
+        server = smtplib.SMTP(
+            config["host"], config["port"], timeout=DEFAULT_SMTP_TIMEOUT
+        )
+    try:
+        if not config["use_ssl"]:
+            server.ehlo()
+            if config["use_tls"]:
+                server.starttls(context=context)
+                server.ehlo()
+        server.login(config["username"], config["password"])
+        return server
+    except Exception:
+        server.quit()
+        raise
+
+
+def send_tenant_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    smtp_config: Mapping[str, Any],
+    text_body: Optional[str] = None,
+    attachment: Optional[tuple[str, str, bytes]] = None,
+    headers: Optional[Mapping[str, str]] = None,
+) -> bool:
+    """Send a CRM email using only the supplied tenant SMTP account.
+
+    The caller must first ensure the tenant integration is enabled and
+    verified. Missing or failed tenant SMTP never falls back to platform SMTP.
+    """
+    server = None
+    try:
+        config = _tenant_smtp_values(smtp_config)
+        if not to_email or not str(to_email).strip():
+            raise ValueError("Recipient email is required.")
+
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = (
+            f'{config["from_name"]} <{config["from_email"]}>'
+            if config["from_name"] else config["from_email"]
+        )
+        msg["To"] = to_email
+
+        # Optional RFC email-threading headers. Header names are allowlisted
+        # and values reject CR/LF to prevent header injection. Existing callers
+        # that omit headers retain the exact previous behavior.
+        allowed_custom_headers = {"message-id", "in-reply-to", "references"}
+        if headers is not None:
+            if not isinstance(headers, Mapping):
+                raise ValueError("Email headers must be a mapping.")
+            for header_name, header_value in headers.items():
+                if not isinstance(header_name, str) or header_name.strip().lower() not in allowed_custom_headers:
+                    raise ValueError("Unsupported custom email header.")
+                if not isinstance(header_value, str) or not header_value.strip():
+                    raise ValueError("Custom email header values must be non-empty strings.")
+                if "\r" in header_value or "\n" in header_value:
+                    raise ValueError("Custom email header values cannot contain line breaks.")
+                normalized_name = {
+                    "message-id": "Message-ID",
+                    "in-reply-to": "In-Reply-To",
+                    "references": "References",
+                }[header_name.strip().lower()]
+                if normalized_name in msg:
+                    raise ValueError("A custom email header cannot override a standard header.")
+                msg[normalized_name] = header_value.strip()
+
+        if text_body:
+            msg.attach(MIMEText(text_body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body or "", "html", "utf-8"))
+
+        if attachment is not None:
+            filename, mime_type, attachment_data = attachment
+            if not isinstance(attachment_data, bytes):
+                raise ValueError("Email attachment data must be bytes.")
+            try:
+                maintype, subtype = mime_type.split(";", 1)[0].split("/", 1)
+            except ValueError as exc:
+                raise ValueError("A valid attachment MIME type is required.") from exc
+            part = MIMEBase(maintype, subtype)
+            part.set_payload(attachment_data)
+            encoders.encode_base64(part)
+            part.add_header(
+                "Content-Disposition",
+                "attachment",
+                filename=filename,
+            )
+            msg.attach(part)
+
+        server = _connect_tenant_smtp(config)
+        server.send_message(msg)
+        server.quit()
+        return True
+    except Exception:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:
+                pass
+        logger.exception("[TENANT EMAIL ERROR] Tenant SMTP delivery failed.")
+        return False
+
+
+def verify_tenant_smtp(
+    smtp_config: Mapping[str, Any],
+) -> tuple[bool, Optional[str]]:
+    """Verify tenant SMTP connectivity and authentication without sending mail."""
+    server = None
+    try:
+        config = _tenant_smtp_values(smtp_config)
+        server = _connect_tenant_smtp(config)
+        server.quit()
+        return True, None
+    except Exception as exc:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:
+                pass
+        logger.warning(
+            "[TENANT SMTP VERIFY] Verification failed: %s", type(exc).__name__
+        )
+        return False, (
+            "SMTP verification failed. Check the host, port, encryption "
+            "and login details."
+        )
 
 
 def send_reset_password_email(to_email: str, reset_token: str, user_name: str = "User") -> bool:
@@ -219,9 +418,11 @@ def send_proposal_email(
     public_url: str,
     valid_until: str = None,
     message: str = None,
+    smtp_config: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """
-    Send a proposal to the client via email.
+    Send a proposal through the proposal owner's tenant SMTP account.
+    Platform SMTP is never used as a fallback for tenant communications.
     """
     subject = f"Proposal: {proposal_title} from {company_name}"
 
@@ -278,4 +479,12 @@ def send_proposal_email(
     {company_name}
     """
 
-    return send_email(to_email, subject, html_body, text_body)
+    if not smtp_config:
+        logger.error(
+            "[TENANT EMAIL BLOCKED] Proposal email has no tenant SMTP configuration."
+        )
+        return False
+
+    return send_tenant_email(
+        to_email, subject, html_body, smtp_config, text_body
+    )

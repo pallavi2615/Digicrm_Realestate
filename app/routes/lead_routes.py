@@ -1111,6 +1111,12 @@ from app.services.lead_service import auto_assign_lead, bulk_auto_assign_leads
 from app.models.user import User
 from app.models.tenant import Tenant
 from app.models.lead import Lead
+from app.models.lead_activity import LeadActivity, LeadAssignmentHistory
+from app.services.lead_tracking_service import (
+    record_lead_created,
+    record_lead_assignment_change,
+    record_lead_activity,
+)
 from app.models.realestate import ReClient
 from app.models.company import Company
 from app.models.contact import Contact
@@ -2088,6 +2094,14 @@ def create_lead(
         auto_assign_lead(db, lead)
         db.flush()
 
+    # Persist the lead's creation and initial assignment in the tracker.
+    record_lead_created(
+        db,
+        lead=lead,
+        actor_user_id=user.id,
+        assigned_by_user_id=user.id,
+    )
+
     _sync_real_estate_profile_from_shared_lead(db, lead, user)
 
     AuditService(db).log_created_obj(
@@ -2388,6 +2402,190 @@ def get_lead_360(
         "timeline": timeline,
         "stats": stats,
     }
+
+
+# ════════════════════════════════════════════════════════════
+# LEAD TRACKER — PERSISTENT ACTIVITY + ASSIGNMENT HISTORY
+# Must be registered before the generic /{lead_id} route.
+# ════════════════════════════════════════════════════════════
+@router.get("/{lead_id:int}/tracker")
+def get_lead_tracker(
+    lead_id: int,
+    limit: int = Query(200, ge=1, le=500),
+    user: User = Depends(require_feature_permission("leads", "view")),
+    db: Session = Depends(get_db),
+):
+    """Return the persistent activity timeline and assignment-specific timers."""
+    lead = db.query(Lead).filter(Lead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    ensure_can_view_lead(user, lead, db)
+
+    assignments = (
+        db.query(LeadAssignmentHistory)
+        .filter(
+            LeadAssignmentHistory.tenant_id == lead.tenant_id,
+            LeadAssignmentHistory.lead_id == lead.id,
+        )
+        .order_by(
+            LeadAssignmentHistory.started_at.asc(),
+            LeadAssignmentHistory.id.asc(),
+        )
+        .all()
+    )
+
+    activities = (
+        db.query(LeadActivity)
+        .filter(
+            LeadActivity.tenant_id == lead.tenant_id,
+            LeadActivity.lead_id == lead.id,
+        )
+        .order_by(LeadActivity.occurred_at.desc(), LeadActivity.id.desc())
+        .limit(limit + 1)
+        .all()
+    )
+    has_more_activities = len(activities) > limit
+    activities = activities[:limit]
+
+    referenced_user_ids = set()
+    for assignment in assignments:
+        referenced_user_ids.update(
+            value for value in (
+                assignment.assigned_to_user_id,
+                assignment.assigned_by_user_id,
+                assignment.previous_assigned_to_user_id,
+            ) if value is not None
+        )
+    for activity in activities:
+        if activity.actor_user_id is not None:
+            referenced_user_ids.add(activity.actor_user_id)
+
+    users_by_id = {}
+    if referenced_user_ids:
+        found_users = db.query(User).filter(
+            User.id.in_(referenced_user_ids)
+        ).all()
+        users_by_id = {item.id: item for item in found_users}
+
+    def user_label(user_id):
+        found = users_by_id.get(user_id) if user_id is not None else None
+        if not found:
+            return None
+        return (
+            getattr(found, "full_name", None)
+            or getattr(found, "email", None)
+            or f"User #{user_id}"
+        )
+
+    assignment_history = []
+    now = datetime.now(timezone.utc)
+    for assignment in assignments:
+        first_response_duration = assignment.first_response_duration_seconds
+        if first_response_duration is None and assignment.first_response_at:
+            started = _aware_utc(assignment.started_at)
+            responded = _aware_utc(assignment.first_response_at)
+            if started and responded:
+                first_response_duration = max(
+                    0, int((responded - started).total_seconds())
+                )
+
+        current_elapsed = None
+        if assignment.first_response_at is None and assignment.ended_at is None:
+            started = _aware_utc(assignment.started_at)
+            if started:
+                current_elapsed = max(0, int((now - started).total_seconds()))
+
+        assignment_history.append({
+            "id": assignment.id,
+            "assignment_type": assignment.assignment_type,
+            "assigned_to_user_id": assignment.assigned_to_user_id,
+            "assigned_to_name": user_label(assignment.assigned_to_user_id),
+            "assigned_by_user_id": assignment.assigned_by_user_id,
+            "assigned_by_name": user_label(assignment.assigned_by_user_id),
+            "previous_assigned_to_user_id": assignment.previous_assigned_to_user_id,
+            "previous_assigned_to_name": user_label(
+                assignment.previous_assigned_to_user_id
+            ),
+            "started_at": assignment.started_at,
+            "ended_at": assignment.ended_at,
+            "first_response_at": assignment.first_response_at,
+            "first_response_duration_seconds": first_response_duration,
+            "current_response_elapsed_seconds": current_elapsed,
+            "response_sla_seconds": assignment.response_sla_seconds,
+            "response_due_at": assignment.response_due_at,
+            "response_sla_breached_at": assignment.response_sla_breached_at,
+            "first_response_event_id": assignment.first_response_event_id,
+            "first_response_communication_id": assignment.first_response_communication_id,
+            "response_status": (
+                "responded" if assignment.first_response_at
+                else "awaiting_response" if assignment.ended_at is None
+                else "reassigned_without_response"
+            ),
+        })
+
+    timeline = [{
+        "id": activity.id,
+        "event_type": activity.event_type,
+        "title": activity.title,
+        "description": activity.description,
+        "actor_user_id": activity.actor_user_id,
+        "actor_name": user_label(activity.actor_user_id),
+        "assignment_history_id": activity.assignment_history_id,
+        "source_type": activity.source_type,
+        "source_id": activity.source_id,
+        "details": activity.details,
+        "occurred_at": activity.occurred_at,
+        "created_at": activity.created_at,
+    } for activity in activities]
+
+    # For leads created before the tracker was introduced, expose the known
+    # lead creation timestamp without inventing historical assignment events.
+    has_creation_event = db.query(LeadActivity.id).filter(
+        LeadActivity.tenant_id == lead.tenant_id,
+        LeadActivity.lead_id == lead.id,
+        LeadActivity.event_type == "created",
+    ).first() is not None
+    if not has_creation_event and lead.created_at:
+        timeline.append({
+            "id": None,
+            "event_type": "created",
+            "title": "Lead created",
+            "description": "Creation timestamp from the lead record; historical tracker events were not enabled at that time.",
+            "actor_user_id": None,
+            "actor_name": None,
+            "assignment_history_id": None,
+            "source_type": "lead",
+            "source_id": lead.id,
+            "details": {"source": lead.source, "historical_fallback": True},
+            "occurred_at": lead.created_at,
+            "created_at": lead.created_at,
+        })
+
+    timeline.sort(
+        key=lambda item: (
+            _aware_utc(item["occurred_at"])
+            or datetime.min.replace(tzinfo=timezone.utc),
+            item["id"] or 0,
+        )
+    )
+
+    return {
+        "lead_id": lead.id,
+        "lead_name": lead.name,
+        "created_at": lead.created_at,
+        "current_assigned_to": lead.assigned_to,
+        "current_assigned_to_name": user_label(lead.assigned_to),
+        "assignment_history": assignment_history,
+        "timeline": timeline,
+        "meta": {
+            "activity_count": len(activities),
+            "assignment_count": len(assignments),
+            "limit": limit,
+            "has_more_activities": has_more_activities,
+        },
+    }
+
+
 # ════════════════════════════════════════════════════════════
 # LEAD STATUS LABELS — TENANT-SPECIFIC CUSTOM NAMES
 # ════════════════════════════════════════════════════════════
@@ -2509,6 +2707,7 @@ def update_lead(
 
     before = {c.name: getattr(lead, c.name) for c in lead.__table__.columns}
     old_assigned_to = lead.assigned_to
+    old_status = lead.status
 
     update_data = payload.model_dump(exclude_unset=True)
 
@@ -2537,6 +2736,27 @@ def update_lead(
     for key, value in update_data.items():
         setattr(lead, key, value)
     db.flush()
+
+    # Keep each assignment's response timer independent and immutable.
+    if lead.assigned_to != old_assigned_to:
+        record_lead_assignment_change(
+            db,
+            lead=lead,
+            previous_assigned_to_user_id=old_assigned_to,
+            new_assigned_to_user_id=lead.assigned_to,
+            actor_user_id=user.id,
+        )
+
+    if lead.status != old_status:
+        record_lead_activity(
+            db,
+            lead=lead,
+            event_type="status_changed",
+            title="Lead status changed",
+            actor_user_id=user.id,
+            description=f"Lead status changed from {old_status or 'unknown'} to {lead.status or 'unknown'}.",
+            details={"old_status": old_status, "new_status": lead.status},
+        )
 
     _sync_real_estate_profile_from_shared_lead(db, lead, user)
 

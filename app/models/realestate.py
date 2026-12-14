@@ -304,9 +304,17 @@ class ReSiteVisit(Base):
     scheduled_at = Column(DateTime, index=True)
     checkin_at = Column(DateTime, nullable=True)
     checkout_at = Column(DateTime, nullable=True)
+    # Check-in location. Existing lat/lng columns are retained for backwards
+    # compatibility and represent the coordinates captured at check-in.
     checkin_method = Column(String(20))
     lat = Column(Numeric(10, 6))
     lng = Column(Numeric(10, 6))
+
+    # Check-out location is stored separately so it never overwrites check-in.
+    # Method is GPS when coordinates were captured, otherwise Manual.
+    checkout_method = Column(String(20))
+    checkout_lat = Column(Numeric(10, 6))
+    checkout_lng = Column(Numeric(10, 6))
 
     agent_name = Column(String(255))
     meeting_point = Column(String(255))

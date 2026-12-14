@@ -28,12 +28,12 @@ from app.routes import ( auth_routes,
                         calendar_routes,
                         meeting_routes,
                         automation_routes,
-                        )
+                       )
 from app.api.v1.ai import router as ai_router
 from app.routes import tenants_routes
 from app.core.seeder import seed_industries
 from app.worker.followup_worker import start_worker, stop_worker
-from app.routes import task_routes, ticket_routes
+from app.routes import task_routes, ticket_routes, site_visit_routes
 from app.worker.automation_worker import (
     start_automation_worker,
     stop_automation_worker,
@@ -89,6 +89,10 @@ from app.worker.schedule_reminder import (
     start_schedule_reminder_worker,
     stop_schedule_reminder_worker,
 )
+from app.worker.tenant_email_sync_worker import (
+    start_tenant_email_sync_worker,
+    stop_tenant_email_sync_worker,
+)
 from app.routes import tenant_document_routes 
 from app.routes import status_label_routes
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -103,7 +107,14 @@ from app.routes import (
     fintech_lender_routes,
     fintech_loan_routes,
 )
+
 from app.routes import b2c_integration_routes
+from app.routes import communication_routes
+from app.routes import email_template_routes
+from app.routes import email_provider_routes
+from app.routes import whatsapp_window_routes
+from app.routes import greeter_routes
+from app.routes import taskvocal_webhook_routes
 from app.routes import lead_qualification_routes
 
 logger = logging.getLogger(__name__)
@@ -159,6 +170,7 @@ app.include_router(followup_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(task_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(calendar_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(meeting_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(site_visit_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(ticket_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(automation_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(audit_routes.router, prefix=settings.API_V1_PREFIX)
@@ -206,10 +218,16 @@ app.include_router(fintech_credit_checks_routes.router, prefix=f"{settings.API_V
 app.include_router(status_label_routes.router, prefix=f"{settings.API_V1_PREFIX}/fintech")
 app.include_router(verification_settings_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(b2c_integration_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(communication_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(email_template_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(email_provider_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(whatsapp_window_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(greeter_routes.router, prefix=settings.API_V1_PREFIX)
 
 
 # Public webhook (no /api/v1 prefix)
-app.include_router(webhook_routes.router)                    
+app.include_router(webhook_routes.router)
+app.include_router(taskvocal_webhook_routes.router)
 
 
 @app.get("/", tags=["Health"])
@@ -232,6 +250,7 @@ def startup_event():
     start_automation_worker()
     start_bharat_verify_monitor()
     start_schedule_reminder_worker() 
+    start_tenant_email_sync_worker()
 
     # 2. Start SLA Background Job (Har 5 minute mein chalega)
     scheduler.add_job(
@@ -258,6 +277,7 @@ def shutdown_event():
     stop_automation_worker()
     stop_bharat_verify_monitor()
     stop_schedule_reminder_worker()
+    stop_tenant_email_sync_worker()
 
     if scheduler.running:
         scheduler.shutdown()
@@ -279,14 +299,36 @@ def seed_defaults():
             logger.info("✅ Seeded CMS SEO settings")
 
         # ⭐ Country Master
-        if not db.query(CountryMaster).first():
-            db.add_all([
-                CountryMaster(name="India", currency="INR", timezone="Asia/Kolkata", language="Hindi", phone_code="+91"),
-                CountryMaster(name="United States", currency="USD", timezone="America/New_York", language="English", phone_code="+1"),
-                CountryMaster(name="United Arab Emirates", currency="AED", timezone="Asia/Dubai", language="Arabic", phone_code="+971"),
-                CountryMaster(name="United Kingdom", currency="GBP", timezone="Europe/London", language="English", phone_code="+44"),
-            ])
-            logger.info("✅ Seeded Country Master")
+        # Keep India’s currency correct even when the country table already
+        # contains older seed data. The previous table-empty-only seed skipped
+        # updates on existing databases, which could leave India mapped to EUR.
+        india = (
+            db.query(CountryMaster)
+            .filter(CountryMaster.name == "India")
+            .first()
+        )
+        if india:
+            india.currency = "INR"
+            india.timezone = "Asia/Kolkata"
+            india.phone_code = "+91"
+            if not india.language:
+                india.language = "Hindi"
+        else:
+            db.add(CountryMaster(
+                name="India",
+                currency="INR",
+                timezone="Asia/Kolkata",
+                language="Hindi",
+                phone_code="+91",
+            ))
+            logger.info("✅ Seeded India Country Master")
+
+        if not db.query(CountryMaster).filter(CountryMaster.name == "United States").first():
+            db.add(CountryMaster(name="United States", currency="USD", timezone="America/New_York", language="English", phone_code="+1"))
+        if not db.query(CountryMaster).filter(CountryMaster.name == "United Arab Emirates").first():
+            db.add(CountryMaster(name="United Arab Emirates", currency="AED", timezone="Asia/Dubai", language="Arabic", phone_code="+971"))
+        if not db.query(CountryMaster).filter(CountryMaster.name == "United Kingdom").first():
+            db.add(CountryMaster(name="United Kingdom", currency="GBP", timezone="Europe/London", language="English", phone_code="+44"))
 
         # ⭐ Module catalogue
         # Upsert metadata so new navigation fields are applied to existing rows.
@@ -450,6 +492,40 @@ def seed_defaults():
                 "category": "analytics", "is_core": False, "default_enabled": True,
                 "dependencies": ["leads"], "sort_order": 26, "parent_key": None,
                 "url_path": "/reports", "is_active": True,
+            },
+
+            # Shared Service CRM modules
+            {
+                "key": "lead_sources", "name": "Lead Sources",
+                "icon": "TrendingUp", "category": "sales",
+                "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 27,
+                "parent_key": None, "url_path": "/lead-sources",
+                "is_active": True,
+            },
+            {
+                "key": "proposals", "name": "Proposals",
+                "icon": "FileText", "category": "sales",
+                "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 28,
+                "parent_key": None, "url_path": "/proposals",
+                "is_active": True,
+            },
+            {
+                "key": "followups", "name": "Follow-ups",
+                "icon": "Clock", "category": "ops",
+                "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 29,
+                "parent_key": None, "url_path": "/followups",
+                "is_active": True,
+            },
+            {
+                "key": "payments", "name": "Payments",
+                "icon": "CreditCard", "category": "finance",
+                "is_core": False, "default_enabled": True,
+                "dependencies": ["leads"], "sort_order": 40,
+                "parent_key": None, "url_path": "/payments",
+                "is_active": True,
             },
 
             # Existing Fintech modules — retain their keys and route identities.

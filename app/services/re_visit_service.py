@@ -633,13 +633,36 @@ def check_out(
     db: Session,
     user: Any,
     visit_id: int,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
 ) -> Optional[ReSiteVisit]:
-    """Record a check-out from a site visit."""
+    """Record check-out time and its independently captured GPS location.
+
+    If GPS is unavailable, the check-out is still allowed and explicitly
+    recorded as Manual with no coordinates.
+    """
     visit = get_visit(db, user, visit_id)
     if not visit:
         return None
 
     _ensure_can_edit(user, visit)
+
+    if (lat is None) != (lng is None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Both latitude and longitude must be supplied together.",
+        )
+
+    if lat is not None and not -90 <= lat <= 90:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Latitude must be between -90 and 90.",
+        )
+    if lng is not None and not -180 <= lng <= 180:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Longitude must be between -180 and 180.",
+        )
 
     if visit.status != "Arrived":
         raise HTTPException(
@@ -660,6 +683,9 @@ def check_out(
         )
 
     visit.checkout_at = datetime.utcnow()
+    visit.checkout_method = "GPS" if lat is not None else "Manual"
+    visit.checkout_lat = lat
+    visit.checkout_lng = lng
 
     try:
         db.commit()

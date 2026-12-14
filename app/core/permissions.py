@@ -53,6 +53,20 @@ FEATURE_MATRIX = {
         MANAGER_ROLE:     ["view", "create", "edit"],
         EXECUTIVE_ROLE:   ["view", "create", "edit"],
     },
+    "whatsapp": {
+        SUPER_ADMIN_ROLE: [],
+        ADMIN_ROLE:       ["view", "send_message", "send_template", "manage_consent"],
+        MANAGER_ROLE:     ["view", "send_message", "send_template", "manage_consent"],
+        EXECUTIVE_ROLE:   ["view", "send_message", "send_template", "manage_consent"],
+    },
+    "email": {
+        # Tenant email is sent through each tenant's own verified SMTP account.
+        # Platform Super Admins do not send tenant-originated lead emails.
+        SUPER_ADMIN_ROLE: [],
+        ADMIN_ROLE:       ["send"],
+        MANAGER_ROLE:     ["send"],
+        EXECUTIVE_ROLE:   ["send"],
+    },
     "contacts": {
         SUPER_ADMIN_ROLE: ["view", "create", "edit", "delete"],
         ADMIN_ROLE:       ["view", "create", "edit", "delete"],
@@ -154,6 +168,39 @@ def require_feature_permission(module: str, action: str):
             )
         return user
     return checker
+
+
+# TaskVocal AI Voice permissions.
+# Record visibility (own/team/tenant) must still be enforced by the
+# route/service query; these permissions only authorize the action.
+FEATURE_MATRIX["ai_voice"] = {
+    SUPER_ADMIN_ROLE: [
+        "view",
+        "initiate_call",
+        "view_all_calls",
+        "manage_assistants",
+        "manage_campaigns",
+        "manage_integration",
+    ],
+    ADMIN_ROLE: [
+        "view",
+        "initiate_call",
+        "view_all_calls",
+        "manage_assistants",
+        "manage_campaigns",
+        "manage_integration",
+    ],
+    MANAGER_ROLE: [
+        "view",
+        "initiate_call",
+        "view_team_calls",
+    ],
+    EXECUTIVE_ROLE: [
+        "view",
+        "initiate_call",
+        "view_own_calls",
+    ],
+}
 
 
 FEATURE_MATRIX.update({

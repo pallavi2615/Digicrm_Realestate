@@ -1,0 +1,160 @@
+$kind: http-request
+name: ""
+url: http://localhost:8000/api/v1/communications/webhooks/pipebot/70aff0758dd6aa9b27731c25230376618a2a71a9c79d104208484efa5caa41f5
+method: POST
+body:
+  type: json
+  content: "\r
+
+    {\r
+
+    \  \"id\": \"evt_test_1796705590_inbound111\",\r
+
+    \  \"event\": {\r
+
+    \    \"id\": \"evt_test_1796705590_inbound111\",\r
+
+    \    \"type\": \"whatsapp.message.received\",\r
+
+    \    \"timestamp\": \"2026-12-08T04:53:10+00:00\"\r
+
+    \  },\r
+
+    \  \"tenant\": {\r
+
+    \    \"id\": \"2\"\r
+
+    \  },\r
+
+    \  \"data\": {\r
+
+    \    \"resource\": {\r
+
+    \      \"type\": \"message\",\r
+
+    \      \"id\": \"wamid.test_inbound_111\",\r
+
+    \      \"attributes\": {\r
+
+    \        \"message_id\": \"wamid.test_inbound_111\",\r
+
+    \        \"from\": \"917668755278\",\r
+
+    \        \"timestamp\": \"1796705590\",\r
+
+    \        \"type\": \"text\",\r
+
+    \        \"text\": \"Hello Digizene, this is a test message for Lead 111.\"\r
+
+    \      },\r
+
+    \      \"relationships\": {\r
+
+    \        \"contact\": {\r
+
+    \          \"wa_id\": \"917668755278\",\r
+
+    \          \"name\": \"Test Customer\"\r
+
+    \        },\r
+
+    \        \"metadata\": {\r
+
+    \          \"phone_number_id\": \"1002634089606390\",\r
+
+    \          \"display_phone_number\": \"919599923365\"\r
+
+    \        }\r
+
+    \      }\r
+
+    \    }\r
+
+    \  },\r
+
+    \  \"whatsapp\": {\r
+
+    \    \"original_payload\": {\r
+
+    \      \"entry\": [\r
+
+    \        {\r
+
+    \          \"changes\": [\r
+
+    \            {\r
+
+    \              \"value\": {\r
+
+    \                \"metadata\": {\r
+
+    \                  \"phone_number_id\": \"1002634089606390\",\r
+
+    \                  \"display_phone_number\": \"919599923365\"\r
+
+    \                },\r
+
+    \                \"contacts\": [\r
+
+    \                  {\r
+
+    \                    \"wa_id\": \"917668755278\",\r
+
+    \                    \"profile\": {\r
+
+    \                      \"name\": \"Test Customer\"\r
+
+    \                    }\r
+
+    \                  }\r
+
+    \                ],\r
+
+    \                \"messages\": [\r
+
+    \                  {\r
+
+    \                    \"from\": \"917668755278\",\r
+
+    \                    \"id\": \"wamid.test_inbound_111\",\r
+
+    \                    \"timestamp\": \"1796705590\",\r
+
+    \                    \"type\": \"text\",\r
+
+    \                    \"text\": {\r
+
+    \                      \"body\": \"Hello Digizene, this is a test message for Lead 111.\"\r
+
+    \                    }\r
+
+    \                  }\r
+
+    \                ]\r
+
+    \              }\r
+
+    \            }\r
+
+    \          ]\r
+
+    \        }\r
+
+    \      ]\r
+
+    \    }\r
+
+    \  },\r
+
+    \  \"metadata\": {\r
+
+    \    \"source\": \"whatsapp_webhook_forward\"\r
+
+    \  }\r
+
+    }\r\n"
+auth:
+  type: bearer
+  credentials:
+    token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMyIsInJvbGUiOiJhZG1pbiIsInRlbmFudF9pZCI6NiwiZXhwIjoxNzk2NzA5MDEyLCJ0eXBlIjoiYWNjZXNzIn0.q3zwcjOz73DrElNVnJrazfCZnvdQ0dHlcMfiFZCKYr0
+order: 1000

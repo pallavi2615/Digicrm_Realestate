@@ -1026,11 +1026,34 @@ def list_all_tenants(search: Optional[str] = None, status: Optional[str] = None,
 # ⭐ SUPERADMIN LAUNCH CRM FLOW
 # ============================================================
 @router.get("/{tenant_id}/draft")
-def get_tenant_draft_superadmin(tenant_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role(SA_CONST))):
+def get_tenant_draft_superadmin(
+    tenant_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(SA_CONST)),
+):
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     if not tenant:
         raise HTTPException(404, "Tenant not found")
-    return {"config": tenant.launch_config or {}, "is_onboarded": tenant.is_onboarded}
+
+    # A tenant created from the Super Admin form already has its industry
+    # assigned. Seed that selection into the onboarding draft when step 2 has
+    # not yet been saved, so Launch CRM does not ask the Super Admin to select
+    # the same industry again or risk choosing a different template.
+    config = copy.deepcopy(tenant.launch_config or {})
+    step2 = config.get("step2")
+    if not isinstance(step2, dict) or not step2.get("industry"):
+        industry_key = tenant.industry or tenant.industry_template
+        if industry_key:
+            config["step2"] = {
+                **(step2 if isinstance(step2, dict) else {}),
+                "industry": industry_key,
+                "business_type": tenant.business_type or "",
+            }
+
+    return {
+        "config": config,
+        "is_onboarded": tenant.is_onboarded,
+    }
 
 @router.put("/{tenant_id}/step-{step_no}")
 def save_tenant_step_superadmin(tenant_id: int, step_no: int, payload: dict, db: Session = Depends(get_db), current_user: User = Depends(require_role(SA_CONST))):

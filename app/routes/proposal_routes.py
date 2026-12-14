@@ -764,6 +764,7 @@ from app.schemas.proposal import (
 )
 from pydantic import BaseModel, Field
 from app.utils.urls import get_public_app_url
+from app.services.tenant_email_service import get_tenant_smtp_config
 
 logger = logging.getLogger(__name__)
 
@@ -1267,6 +1268,20 @@ def send_proposal(
 
     from app.utils.email import send_proposal_email
 
+    # Proposal emails are tenant-originated communications. Require this
+    # proposal's own tenant SMTP to be enabled and successfully verified;
+    # never fall back to the platform SMTP account.
+    try:
+        smtp_config = get_tenant_smtp_config(
+            db=db,
+            tenant_id=proposal.tenant_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     email_sent = False
     email_error = None
     try:
@@ -1281,13 +1296,17 @@ def send_proposal(
             public_url=public_url,
             valid_until=valid_until_str,
             message=proposal.description,
+            smtp_config=smtp_config,
         )
     except Exception as e:
         logger.exception("Failed to send proposal email: %s", e)
         email_error = str(e)
 
     if not email_sent:
-        raise HTTPException(500, f"Failed to send email: {email_error or 'check SMTP settings'}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to send proposal email: {email_error or 'check tenant SMTP configuration'}",
+        )
 
     old_status = proposal.status
     proposal.status = "sent"

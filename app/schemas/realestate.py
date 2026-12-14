@@ -351,6 +351,9 @@ class SiteVisitUpdate(BaseModel):
     checkin_method: Optional[str] = None
     lat: Optional[Decimal] = None
     lng: Optional[Decimal] = None
+    checkout_method: Optional[str] = None
+    checkout_lat: Optional[Decimal] = None
+    checkout_lng: Optional[Decimal] = None
     status: Optional[str] = None
     interest: Optional[int] = None
     feedback: Optional[dict] = None
@@ -385,6 +388,13 @@ class SiteVisitOut(SiteVisitBase):
     status: str
     checkin_at: Optional[datetime] = None
     checkout_at: Optional[datetime] = None
+    # Expose both independently captured locations in visit list/detail responses.
+    checkin_method: Optional[str] = None
+    lat: Optional[Decimal] = None
+    lng: Optional[Decimal] = None
+    checkout_method: Optional[str] = None
+    checkout_lat: Optional[Decimal] = None
+    checkout_lng: Optional[Decimal] = None
     interest: Optional[int] = None
     feedback: Optional[dict] = None
     notes: Optional[str] = None

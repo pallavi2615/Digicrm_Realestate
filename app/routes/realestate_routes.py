@@ -737,6 +737,23 @@ def create_site_visit(
     return visit_service.create_visit(db, user, payload)
 
 
+@router.get(
+    "/site-visits/{visit_id}",
+    response_model=SiteVisitOut,
+    summary="Get complete details for one site visit",
+)
+def get_site_visit(
+    visit_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SiteVisitOut:
+    """Return one visit, including its separately recorded check-in/out locations."""
+    visit = visit_service.get_visit(db, user, visit_id)
+    if not visit:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Site visit not found.")
+    return visit
+
+
 @router.patch("/site-visits/{visit_id}", response_model=SiteVisitOut, summary="Update a site visit")
 def update_site_visit(
     visit_id: int,
@@ -790,10 +807,12 @@ def check_in(
 )
 def check_out(
     visit_id: int,
+    lat: Optional[float] = Query(None),
+    lng: Optional[float] = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> SiteVisitOut:
-    visit = visit_service.check_out(db, user, visit_id)
+    visit = visit_service.check_out(db, user, visit_id, lat, lng)
     if not visit:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Site visit not found.")
     return visit

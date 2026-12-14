@@ -1867,8 +1867,25 @@ def get_draft(
     current_user: User = Depends(get_current_user),
 ):
     tenant = get_tenant_draft(db, current_user)
+
+    # Tenants created by Super Admin already have their industry/template
+    # assigned. The self-service onboarding wizard reads /onboarding/draft,
+    # so seed that existing selection into step 2 when no draft selection
+    # has been saved yet. This lets the wizard load the correct template and
+    # its allowed/default modules without asking the admin to choose again.
+    config = deepcopy(tenant.launch_config or {})
+    step2 = config.get("step2")
+    if not isinstance(step2, dict) or not step2.get("industry"):
+        industry_key = tenant.industry or tenant.industry_template
+        if industry_key:
+            config["step2"] = {
+                **(step2 if isinstance(step2, dict) else {}),
+                "industry": industry_key,
+                "business_type": tenant.business_type or "Services / Agency",
+            }
+
     return {
-        "config": tenant.launch_config,
+        "config": config,
         "is_onboarded": tenant.is_onboarded,
     }
 
@@ -2124,7 +2141,9 @@ def final_launch(
             detail=f"Active industry not found: {industry_key}",
         )
 
-    tenant.currency = step1.get("currency")
+    # Persist the selected country currency to the mapped Tenant column.
+    # Tenant.currency is not a mapped database field in the current model.
+    tenant.base_currency = (step1.get("currency") or tenant.base_currency or "GBP").upper()
     tenant.timezone = step1.get("timezone")
     tenant.language = step1.get("language")
     tenant.industry = industry_key
@@ -2214,7 +2233,19 @@ def get_tenant_currency(
     if not tenant:
         return {"base_currency": "GBP", "currency_symbol": "£"}
 
-    base_currency = tenant.base_currency or "GBP"
+    # Repair existing tenants whose launch flow previously assigned the
+    # unmapped `tenant.currency` attribute instead of persisting base_currency.
+    launch_config = tenant.launch_config or {}
+    step1 = launch_config.get("step1") or {}
+    selected_currency = step1.get("currency")
+
+    if selected_currency:
+        selected_currency = str(selected_currency).strip().upper()
+        if selected_currency and tenant.base_currency != selected_currency:
+            tenant.base_currency = selected_currency
+            db.commit()
+
+    base_currency = (tenant.base_currency or "GBP").upper()
     return {
         "base_currency": base_currency,
         "currency_symbol": get_currency_symbol(base_currency),
