@@ -1,3 +1,4 @@
+
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
@@ -165,6 +166,7 @@ def _sync_real_estate_modules(
         if row.module_key not in desired_keys or row.module_key in retained_keys:
             db.delete(row)
             continue
+
         retained_keys.add(row.module_key)
         row.is_default = True
 
@@ -198,6 +200,7 @@ def _sync_service_modules(
         if row.module_key not in desired_keys or row.module_key in retained_keys:
             db.delete(row)
             continue
+
         retained_keys.add(row.module_key)
         row.is_default = True
 
@@ -224,6 +227,7 @@ def _sync_real_estate_stages(
         .order_by(IndustryTemplateStage.sort_order, IndustryTemplateStage.id)
         .all()
     )
+
     existing_names = [row.name for row in existing_rows]
 
     if existing_names == desired_stages:
@@ -287,8 +291,70 @@ def _seed_service_industry_catalog(db: Session) -> None:
     industry.is_active = True
     industry.status = "available"
     industry.is_public = False
+
     if not industry.name:
         industry.name = "Service CRM"
+
+
+def _ensure_hr_workforce_available_for_all_industries(
+    db: Session,
+) -> None:
+    """
+    Make HR & Workforce and its child modules available as optional
+    selections in every active industry template without activating them.
+
+    Existing module selections are preserved. Newly added associations use
+    is_default=False so existing tenants do not receive HR modules merely
+    because the seeder runs.
+    """
+    db.flush()
+
+    optional_module_keys = [
+        "hr_workforce",
+        "employee_directory",
+        "attendance",
+        "leave_management",
+        "shifts_work_hours",
+        "timesheets",
+        "payroll_inputs",
+        "performance_appraisals",
+        "attendance_configure",
+    ]
+
+    active_templates = (
+        db.query(IndustryTemplate)
+        .filter(IndustryTemplate.is_active.is_(True))
+        .all()
+    )
+
+    added_count = 0
+
+    for template in active_templates:
+        existing_keys = {
+            row.module_key
+            for row in db.query(IndustryTemplateModule)
+            .filter(IndustryTemplateModule.template_id == template.id)
+            .all()
+        }
+
+        for module_key in optional_module_keys:
+            if module_key in existing_keys:
+                continue
+
+            db.add(
+                IndustryTemplateModule(
+                    template_id=template.id,
+                    module_key=module_key,
+                    is_default=False,
+                )
+            )
+            added_count += 1
+
+    if added_count:
+        print(
+            f"➕ HR & Workforce made available as optional modules; "
+            f"added {added_count} template association(s)."
+        )
 
 
 def seed_industries() -> None:
@@ -305,6 +371,7 @@ def seed_industries() -> None:
 
             if template is None:
                 print(f"➕ Inserting new industry: {ind_data['label']}")
+
                 template = IndustryTemplate(
                     key=ind_data["key"],
                     label=ind_data["label"],
@@ -330,25 +397,30 @@ def seed_industries() -> None:
                             sort_order=index,
                         )
                     )
+
                 continue
 
             # Keep existing non-target industry configurations untouched.
             if ind_data["key"] == "service":
                 template.label = ind_data["label"]
                 template.is_active = True
+
                 _sync_service_modules(
                     db,
                     template,
                     ind_data["modules"],
                 )
+
             elif ind_data["key"] == "real_estate":
                 template.label = ind_data["label"]
                 template.is_active = True
+
                 _sync_real_estate_modules(
                     db,
                     template,
                     ind_data["modules"],
                 )
+
                 _sync_real_estate_stages(
                     db,
                     template,
@@ -357,6 +429,10 @@ def seed_industries() -> None:
 
         _seed_service_industry_catalog(db)
 
+        # Make HR & Workforce and all its child modules available as
+        # optional selections without activating them for existing tenants.
+        _ensure_hr_workforce_available_for_all_industries(db)
+
         db.commit()
         print("✅ Industry seeding completed successfully.")
 
@@ -364,5 +440,6 @@ def seed_industries() -> None:
         print(f"❌ Seeder Error: {exc}")
         db.rollback()
         raise
+
     finally:
         db.close()

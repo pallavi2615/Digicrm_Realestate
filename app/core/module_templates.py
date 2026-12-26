@@ -4,6 +4,19 @@ Add/remove features here; they auto-propagate to all tenants.
 """
 
 MODULE_TEMPLATES = {
+    "products": {
+        "name": "Products",
+        "description": "Tenant product catalogue, categories, quotes, orders and commissions",
+        "icon": "Package",
+        "features": [
+            {"key": "products_dashboard", "label": "Product Sales", "route": "/productsales", "icon": "LayoutDashboard"},
+            {"key": "product_catalogue", "label": "Products", "route": "/productsales/products", "icon": "Package"},
+            {"key": "product_categories", "label": "Product Categories", "route": "/productsales/categories", "icon": "Tags"},
+            {"key": "product_orders", "label": "Quotes & Orders", "route": "/productsales/orders", "icon": "FileText"},
+            {"key": "product_commissions", "label": "Commissions", "route": "/productsales/commissions", "icon": "Coins"},
+            {"key": "product_settings", "label": "Product Settings", "route": "/productsales/settings", "icon": "Settings"},
+        ],
+    },
     "crm_core": {
         "name": "CRM Core",
         "description": "Contacts, accounts and custom fields",

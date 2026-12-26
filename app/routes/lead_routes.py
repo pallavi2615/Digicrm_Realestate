@@ -1112,6 +1112,7 @@ from app.models.user import User
 from app.models.tenant import Tenant
 from app.models.lead import Lead
 from app.models.lead_activity import LeadActivity, LeadAssignmentHistory
+from app.services.attendance_activity_session_service import record_crm_activity
 from app.services.lead_tracking_service import (
     record_lead_created,
     record_lead_assignment_change,
@@ -1865,6 +1866,22 @@ async def import_leads(
         except Exception:
             logger.exception("Bulk auto-assignment failed for imported leads (tenant %s)", tenant_id)
 
+    # Record one CRM event for the completed import batch.
+    if imported > 0:
+        record_crm_activity(
+            db,
+            user=current_user,
+            module_name="leads",
+            action_name="leads_imported",
+            description=f"Imported {imported} lead(s) from a file.",
+            metadata={
+                "imported_count": imported,
+                "failed_count": failed,
+                "total_rows": total_rows,
+                "file_type": (file.filename or "").rsplit(".", 1)[-1].lower(),
+            },
+        )
+
     try:
         db.commit()
     except Exception:
@@ -2100,6 +2117,16 @@ def create_lead(
         lead=lead,
         actor_user_id=user.id,
         assigned_by_user_id=user.id,
+    )
+
+    record_crm_activity(
+        db,
+        user=user,
+        module_name="leads",
+        action_name="lead_created",
+        description=f"Created lead #{lead.id}.",
+        event_reference=f"lead:{lead.id}:created",
+        metadata={"lead_id": lead.id, "source": lead.source},
     )
 
     _sync_real_estate_profile_from_shared_lead(db, lead, user)
@@ -2768,6 +2795,14 @@ def update_lead(
             entity_obj=lead, tenant_id=lead.tenant_id, user=user,
             changes=changes, request=request,
         )
+        record_crm_activity(
+            db,
+            user=user,
+            module_name="leads",
+            action_name="lead_updated",
+            description=f"Updated lead #{lead.id}.",
+            metadata={"lead_id": lead.id, "changed_fields": sorted(changes.keys())},
+        )
 
     new_assigned_to = lead.assigned_to
     if new_assigned_to and new_assigned_to != old_assigned_to:
@@ -2819,6 +2854,15 @@ def update_lead_status(
         entity_obj=lead, tenant_id=lead.tenant_id, user=user,
         changes={"status": {"before": old_status, "after": new_status}},
         request=request,
+    )
+
+    record_crm_activity(
+        db,
+        user=user,
+        module_name="leads",
+        action_name="lead_status_changed",
+        description=f"Changed lead #{lead.id} status from {old_status or 'unknown'} to {new_status}.",
+        metadata={"lead_id": lead.id, "old_status": old_status, "new_status": new_status},
     )
 
     if new_status in ("attempt_to_call", "call_again"):
@@ -2898,6 +2942,21 @@ def delete_lead(
         # ⭐ 4. Delete Loan Applications (Agar linked hain)
         if LoanApplication is not None:
             db.query(LoanApplication).filter(LoanApplication.lead_id == lead_id).delete(synchronize_session=False)
+
+        # Record deletion while the lead still exists, in the same transaction.
+        record_crm_activity(
+            db,
+            user=user,
+            module_name="leads",
+            action_name="lead_deleted",
+            description=f"Deleted lead #{lead.id}.",
+            event_reference=f"lead:{lead.id}:deleted",
+            metadata={
+                "lead_id": lead.id,
+                "lead_name": lead.name,
+                "lead_status": lead.status,
+            },
+        )
 
         # ⭐ 5. Audit Log save karein
         AuditService(db).log_deleted_obj(

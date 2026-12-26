@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.constants import (
     ADMIN_ROLE,
@@ -23,7 +24,11 @@ from app.models.company import Company
 from app.models.contact import Contact
 from app.models.lead import Lead
 from app.models.site_visit import SiteVisit
+from app.models.attendance_summary import AttendanceSummary
 from app.models.user import User
+from app.services.site_visit_attendance_service import (
+    create_pending_site_visit_attendance,
+)
 
 
 VISIT_STATUSES = {"scheduled", "arrived", "completed", "cancelled"}
@@ -466,6 +471,13 @@ def check_in_site_visit(
     visit.checkin_lat = lat
     visit.checkin_lng = lng
     visit.checkin_accuracy_m = accuracy_m if lat is not None else None
+
+    # Submit the Executive's offsite attendance exception in the same database
+    # transaction as the Site Visit check-in.  This preserves the original GPS
+    # evidence and prevents a successful visit check-in from being committed
+    # without its corresponding pending attendance review.
+    create_pending_site_visit_attendance(db, visit=visit, actor=user)
+
     try:
         db.commit()
         db.refresh(visit)
@@ -507,6 +519,45 @@ def check_out_site_visit(
     visit.checkout_lng = lng
     visit.checkout_accuracy_m = accuracy_m if lat is not None else None
     visit.status = "completed"
+
+    # Keep the attendance exception evidence synchronized with the completed
+    # Site Visit.  This matters both when the Manager approves after checkout
+    # and when an approved summary is recalculated later.
+    custom = dict(visit.custom_fields or {}) if isinstance(visit.custom_fields, dict) else {}
+    attendance_review = custom.get("attendance_review")
+    if isinstance(attendance_review, dict):
+        attendance_review = dict(attendance_review)
+        attendance_review.update({
+            "checkout_at": visit.checkout_at.isoformat(),
+            "checkout_method": visit.checkout_method,
+            "checkout_lat": float(visit.checkout_lat) if visit.checkout_lat is not None else None,
+            "checkout_lng": float(visit.checkout_lng) if visit.checkout_lng is not None else None,
+            "checkout_accuracy_m": float(visit.checkout_accuracy_m) if visit.checkout_accuracy_m is not None else None,
+        })
+        custom["attendance_review"] = attendance_review
+        visit.custom_fields = custom
+        flag_modified(visit, "custom_fields")
+
+        business_date = attendance_review.get("business_date")
+        employee_id = attendance_review.get("employee_id")
+        if business_date and employee_id:
+            summary = (
+                db.query(AttendanceSummary)
+                .filter(
+                    AttendanceSummary.tenant_id == visit.tenant_id,
+                    AttendanceSummary.user_id == int(employee_id),
+                    AttendanceSummary.business_date == datetime.fromisoformat(str(business_date)).date(),
+                )
+                .with_for_update()
+                .first()
+            )
+            if summary is not None:
+                details = dict(summary.calculation_details or {}) if isinstance(summary.calculation_details, dict) else {}
+                details["attendance_review"] = attendance_review
+                summary.calculation_details = details
+                summary.last_check_out_at = visit.checkout_at
+                summary.calculated_at = datetime.now(timezone.utc)
+
     if outcome is not None:
         visit.outcome = outcome
     if feedback is not None:

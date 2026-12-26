@@ -89,6 +89,58 @@ from app.models.lead_channel_preference import (
     LeadChannelPreference,
     LeadChannelPreferenceHistory,
 )
+from app.models.attendance_policy import AttendancePolicy
+from app.models.attendance_shift import (
+    AttendanceShiftTemplate,
+    AttendanceShiftAssignment,
+)
+from app.models.attendance_punch import AttendancePunchEvent
+from app.models.attendance_summary import AttendanceSummary
+from app.models.attendance_review import AttendanceReview
+from app.models.attendance_correction import AttendanceCorrection
+from app.models.attendance_leave import (
+    AttendanceLeaveType,
+    AttendanceLeaveRequest,
+)
+from app.models.attendance_holiday import AttendanceHoliday
+from app.models.attendance_webauthn import AttendanceWebAuthnCredential
+from app.models.attendance_device import (
+    AttendanceDeviceIntegration,
+    AttendanceDeviceMapping,
+)
+from app.models.attendance_device_event import AttendanceDeviceEvent
+from app.models.attendance_webauthn_challenge import (
+    AttendanceWebAuthnChallenge,
+)
+from app.models.attendance_audit import AttendanceAuditLog
+from app.models.attendance_activity import AttendanceActivityEvent
+from app.models.attendance_activity_policy import AttendanceActivityPolicy
+from app.models.attendance_activity_session import AttendanceActivitySession
+from app.models.timesheet import Timesheet
+from app.models.timesheet_entry import TimesheetEntry
+from app.models.timesheet_policy import TimesheetPolicy
+
+from app.models.payroll_component import PayrollComponent
+from app.models.employee_salary_structure import EmployeeSalaryStructure
+from app.models.employee_salary_structure_component import (
+    EmployeeSalaryStructureComponent,
+)
+from app.models.payroll_cycle import PayrollCycle
+from app.models.payroll_record import PayrollRecord
+from app.models.payroll_record_component import PayrollRecordComponent
+from app.models.payroll_input import PayrollInput
+from app.models.payroll_audit_log import PayrollAuditLog
+from app.models.performance_review import (
+    PerformanceReviewCycle,
+    PerformanceGoal,
+    PerformanceReview,
+    PerformanceReviewGoal,
+    PerformanceFeedback,
+)
+from app.models.employee_bank_account import EmployeeBankAccount
+from app.models.product import Product
+from app.models.product_category import ProductCategory
+from app.models.product_order import ProductOrder, ProductOrderItem, ProductCommission
 
 __all__ = [
     "Tenant",
@@ -193,4 +245,47 @@ __all__ = [
     "GreeterAgentMapping",
     "LeadChannelPreference",
     "LeadChannelPreferenceHistory",
+    "AttendancePolicy",
+    "AttendanceShiftTemplate",
+    "AttendanceShiftAssignment",
+    "AttendancePunchEvent",
+    "AttendanceSummary",
+    "AttendanceReview",
+    "AttendanceCorrection",
+    "AttendanceLeaveType",
+    "AttendanceLeaveRequest",
+    "AttendanceHoliday",
+    "AttendanceWebAuthnCredential",
+    "AttendanceDeviceIntegration",
+    "AttendanceDeviceMapping",
+    "AttendanceDeviceEvent",
+    "AttendanceWebAuthnChallenge",
+    "AttendanceAuditLog",
+    "AttendanceActivityEvent",
+    "AttendanceActivityPolicy",
+    "AttendanceActivitySession",
+    "Timesheet",
+    "TimesheetEntry",
+    "TimesheetPolicy",
+    
+
+    "PayrollComponent",
+    "EmployeeSalaryStructure",
+    "EmployeeSalaryStructureComponent",
+    "PayrollCycle",
+    "PayrollRecord",
+    "PayrollRecordComponent",
+    "PayrollInput",
+    "PayrollAuditLog",
+    "PerformanceReviewCycle",
+    "PerformanceGoal",
+    "PerformanceReview",
+    "PerformanceReviewGoal",
+    "PerformanceFeedback",
+    "EmployeeBankAccount",
+    "Product",
+    "ProductCategory",
+    "ProductOrder",
+    "ProductOrderItem",
+    "ProductCommission",
 ]

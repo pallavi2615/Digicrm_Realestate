@@ -97,6 +97,7 @@ from app.routes import tenant_document_routes
 from app.routes import status_label_routes
 from apscheduler.schedulers.background import BackgroundScheduler
 from app.tasks.sla_tasks import check_sla_breaches_background
+from app.services.attendance_review_service import process_overdue_attendance_reviews
 from app.routes import tenant_module_routes
 from app.routes import role_routes
 from app.routes import launch_routes
@@ -110,16 +111,41 @@ from app.routes import (
 
 from app.routes import b2c_integration_routes
 from app.routes import communication_routes
+from app.routes import taskvocal_call_routes
+from app.routes import taskvocal_provisioning_routes
 from app.routes import email_template_routes
 from app.routes import email_provider_routes
 from app.routes import whatsapp_window_routes
 from app.routes import greeter_routes
 from app.routes import taskvocal_webhook_routes
 from app.routes import lead_qualification_routes
+from app.routes import attendance_routes
+from app.routes import timesheet_routes
+from app.routes import timesheet_policy_routes
+from app.routes import performance_routes
+from app.routes import payslip_routes
+from app.routes import payroll_routes
+from app.routes import product_routes
+from app.routes import product_category_routes
 
 logger = logging.getLogger(__name__)
 
 scheduler = BackgroundScheduler()
+
+
+def process_attendance_review_sla_background():
+    """Process attendance reviews whose 24-hour review deadline has elapsed."""
+    db = SessionLocal()
+    try:
+        result = process_overdue_attendance_reviews(db)
+        db.commit()
+        if result.get("processed") or result.get("escalated"):
+            logger.info("Attendance review SLA processor: %s", result)
+    except Exception:
+        db.rollback()
+        logger.exception("Attendance review SLA processor failed")
+    finally:
+        db.close()
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -127,6 +153,7 @@ app = FastAPI(
     debug=settings.DEBUG,
     docs_url="/docs",
     redoc_url="/redoc",
+    
 )
 
 # CORS
@@ -148,6 +175,14 @@ tables_to_create = [
 Base.metadata.create_all(bind=engine, tables=tables_to_create)
 
 # Routes
+app.include_router(attendance_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(timesheet_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(timesheet_policy_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(payslip_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(payroll_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(product_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(product_category_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(auth_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(onboarding_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(superadmin_routes.router, prefix=settings.API_V1_PREFIX)
@@ -219,6 +254,8 @@ app.include_router(status_label_routes.router, prefix=f"{settings.API_V1_PREFIX}
 app.include_router(verification_settings_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(b2c_integration_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(communication_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(taskvocal_call_routes.router, prefix=settings.API_V1_PREFIX)
+app.include_router(taskvocal_provisioning_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(email_template_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(email_provider_routes.router, prefix=settings.API_V1_PREFIX)
 app.include_router(whatsapp_window_routes.router, prefix=settings.API_V1_PREFIX)
@@ -254,14 +291,27 @@ def startup_event():
 
     # 2. Start SLA Background Job (Har 5 minute mein chalega)
     scheduler.add_job(
-        check_sla_breaches_background, 
-        'interval', 
-        minutes=5, 
+        check_sla_breaches_background,
+        'interval',
+        minutes=5,
         id='sla_breach_checker',
         replace_existing=True
     )
+
+    # Attendance review SLA is independent of daily attendance finalization.
+    # It only processes pending review records after their 24-hour deadline.
+    scheduler.add_job(
+        process_attendance_review_sla_background,
+        'interval',
+        minutes=5,
+        id='attendance_review_sla_processor',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     scheduler.start()
-    logger.info(" Started SLA Breach Checker Background Job")
+    logger.info("Started SLA Breach Checker and Attendance Review SLA Processor")
 
     # 3. Seed shared defaults first (countries, module catalogue, features, CMS SEO).
     # This function is defined below and is available when the startup event runs.
@@ -281,7 +331,7 @@ def shutdown_event():
 
     if scheduler.running:
         scheduler.shutdown()
-        logger.info(" Stopped SLA Breach Checker")
+        logger.info("Stopped SLA Breach Checker and Attendance Review SLA Processor")
 
 
 def seed_defaults():
@@ -577,6 +627,137 @@ def seed_defaults():
                 "dependencies": ["leads"], "sort_order": 37, "parent_key": None,
                 "url_path": "/finance", "is_active": True,
             },
+
+            # HR & Workforce is an optional module group. Its child modules are
+            # independently selectable; Attendance remains optional and is not
+            # automatically activated for existing tenants.
+            {
+                "key": "hr_workforce",
+                "name": "HR & Workforce",
+                "icon": "Users",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": [],
+                "sort_order": 38,
+                "parent_key": None,
+                "url_path": "/hr-workforce",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "employee_directory",
+                "name": "Employee Directory",
+                "icon": "ContactRound",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": [],
+                "sort_order": 1,
+                "parent_key": "hr_workforce",
+                "url_path": "/hr-workforce/employees",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "attendance",
+                "name": "Attendance",
+                "icon": "CalendarCheck",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": [],
+                "sort_order": 2,
+                "parent_key": "hr_workforce",
+                "url_path": "/attendance",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "leave_management",
+                "name": "Leave Management",
+                "icon": "CalendarDays",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": ["attendance"],
+                "sort_order": 3,
+                "parent_key": "hr_workforce",
+                "url_path": "/hr-workforce/leave",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "shifts_work_hours",
+                "name": "Shifts & Work Hours",
+                "icon": "Clock",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": ["attendance"],
+                "sort_order": 4,
+                "parent_key": "hr_workforce",
+                "url_path": "/hr-workforce/shifts",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "timesheets",
+                "name": "Timesheets",
+                "icon": "ClipboardList",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": ["attendance"],
+                "sort_order": 5,
+                "parent_key": "hr_workforce",
+                "url_path": "/hr-workforce/timesheets",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "payroll_inputs",
+                "name": "Payroll Inputs",
+                "icon": "Wallet",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": ["attendance"],
+                "sort_order": 6,
+                "parent_key": "hr_workforce",
+                "url_path": "/hr-workforce/payroll-inputs",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "performance_appraisals",
+                "name": "Performance & Appraisals",
+                "icon": "ChartNoAxesCombined",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": [],
+                "sort_order": 7,
+                "parent_key": "hr_workforce",
+                "url_path": "/hr-workforce/performance",
+                "is_active": True,
+                "is_always_on": False,
+            },
+            {
+                "key": "attendance_configure",
+                "name": "Attendance Configure",
+                "icon": "Settings",
+                "category": "hr_workforce",
+                "is_core": False,
+                "default_enabled": False,
+                "dependencies": ["attendance"],
+                "sort_order": 8,
+                "parent_key": "hr_workforce",
+                "url_path": "/attendance/configure",
+                "is_active": True,
+                "is_always_on": False,
+            },
+
         ]
 
         for module_data in modules_data:

@@ -59,3 +59,5 @@ uvicorn==0.32.1
 watchfiles==1.2.0
 websockets==16.1.1
 PyJWT==2.15.1
+webauthn==3.0.1
+pypdf==7.4.1

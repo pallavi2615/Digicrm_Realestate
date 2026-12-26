@@ -421,20 +421,74 @@ def save_communication_integration(
             ),
         )
 
+    taskvocal_settings_to_save = payload.settings
+
     # TaskVocal credentials and Sub-Organization mappings are provisioned by
-    # DigiCRM Super Admin. Tenant admins may only toggle an already-provisioned
-    # integration; they cannot replace the API key or edit the mapping.
+    # DigiCRM Super Admin. Tenant admins may toggle the integration and update
+    # only the default campaign ID; all provisioning settings remain protected.
     if normalized_provider == "taskvocal":
-        if payload.credentials is not None or payload.clear_credentials or payload.settings is not None:
+        if payload.credentials is not None or payload.clear_credentials:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    "TaskVocal API keys and Sub-Organization settings are managed "
-                    "by DigiCRM Super Admin and cannot be edited here."
+                    "TaskVocal API keys are managed by DigiCRM Super Admin "
+                    "and cannot be edited here."
                 ),
             )
+
         existing_taskvocal = get_tenant_integration(db, tenant_id, "taskvocal")
         existing_settings = dict(existing_taskvocal.settings or {}) if existing_taskvocal else {}
+
+        if payload.settings is not None:
+            if not existing_taskvocal:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="TaskVocal must be provisioned by DigiCRM Super Admin before its campaign can be configured.",
+                )
+
+            incoming_settings = payload.settings
+            allowed_setting_keys = set(existing_settings) | {"campaign_id"}
+            unexpected_keys = set(incoming_settings) - allowed_setting_keys
+            if unexpected_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Only the default TaskVocal campaign can be changed here. "
+                        "Sub-Organization settings are managed by DigiCRM Super Admin."
+                    ),
+                )
+
+            # The settings screen sends its currently displayed settings along
+            # with campaign_id. Verify that no Super Admin-managed value changed.
+            for key, existing_value in existing_settings.items():
+                if key == "campaign_id":
+                    continue
+                if key in incoming_settings and incoming_settings[key] != existing_value:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            "TaskVocal API keys and Sub-Organization settings are "
+                            "managed by DigiCRM Super Admin and cannot be edited here."
+                        ),
+                    )
+
+            campaign_id = incoming_settings.get(
+                "campaign_id",
+                existing_settings.get("campaign_id", existing_settings.get("taskvocal_campaign_id")),
+            )
+            if campaign_id is not None:
+                if not isinstance(campaign_id, str) or len(campaign_id.strip()) > 255:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail="campaign_id must be a string of at most 255 characters or null.",
+                    )
+                campaign_id = campaign_id.strip() or None
+
+            taskvocal_settings_to_save = {
+                **existing_settings,
+                "campaign_id": campaign_id,
+            }
+
         if payload.is_enabled:
             if not existing_taskvocal or not existing_settings.get("sub_org_client_id"):
                 raise HTTPException(
@@ -462,7 +516,7 @@ def save_communication_integration(
             provider=normalized_provider,
             is_enabled=payload.is_enabled,
             credentials=payload.credentials,
-            settings=payload.settings,
+            settings=taskvocal_settings_to_save if normalized_provider == "taskvocal" else payload.settings,
             clear_credentials=payload.clear_credentials,
         )
     except ValueError as exc:

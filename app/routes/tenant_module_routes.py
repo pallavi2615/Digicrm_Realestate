@@ -7,7 +7,8 @@ from app.db.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.models.tenant import Tenant
-from app.models.master import ModuleMaster, IndustryTemplate
+from app.models.master import ModuleMaster, IndustryTemplate, IndustryTemplateModule
+from app.services.tenant_onboarding_service import activate_modules_for_tenant
 
 router = APIRouter(prefix="/tenants", tags=["Tenant Modules"])
 
@@ -39,11 +40,15 @@ def get_tenant_allowed_module_keys(db: Session, tenant: Tenant) -> set[str]:
             detail=f"Active industry template not found: {tenant.industry}",
         )
 
-    return {
-        item.module_key
-        for item in (template.modules or [])
-        if item.module_key
-    }
+    # Query the association table directly instead of relying on the ORM
+    # relationship collection. This ensures every persisted template-module
+    # association is considered, regardless of relationship loading state.
+    rows = (
+        db.query(IndustryTemplateModule.module_key)
+        .filter(IndustryTemplateModule.template_id == template.id)
+        .all()
+    )
+    return {module_key for (module_key,) in rows if module_key}
 
 
 def _get_active_allowed_modules(
@@ -92,6 +97,21 @@ def _include_allowed_ancestors(
     return result
 
 
+def _include_hr_workforce_children(
+    selected_keys: set[str],
+    module_map: dict[str, ModuleMaster],
+    allowed_keys: set[str],
+) -> set[str]:
+    """Keep HR & Workforce children independently selectable.
+
+    The helper is retained to preserve the existing activation flow, but it
+    intentionally does not add sibling modules when the parent is selected.
+    Required parent containers are added separately by
+    _include_allowed_ancestors().
+    """
+    return set(selected_keys)
+
+
 def _build_navigation_groups(
     modules: list[ModuleMaster],
 ) -> list[dict]:
@@ -128,6 +148,7 @@ def _build_navigation_groups(
     sort_tree(roots)
 
     category_icons = {
+        "hr_workforce": "Users",
         "core": "Layers",
         "sales": "KanbanSquare",
         "fintech": "Landmark",
@@ -141,6 +162,7 @@ def _build_navigation_groups(
         "admin": "Crown",
     }
     category_labels = {
+        "hr_workforce": "HR & WORKFORCE",
         "core": "CORE",
         "sales": "SALES",
         "fintech": "FINTECH",
@@ -154,6 +176,7 @@ def _build_navigation_groups(
         "admin": "ADMIN",
     }
     category_order = [
+        "hr_workforce",
         "core",
         "sales",
         "workspace",
@@ -230,8 +253,14 @@ def activate_modules(
 
     # Selecting a child also persists its allowed parent container. It does
     # not activate any sibling modules.
-    requested_with_parents = _include_allowed_ancestors(
+    # Selecting the parent does not activate any sibling child modules.
+    requested_with_children = _include_hr_workforce_children(
         requested_keys,
+        module_map,
+        allowed_keys,
+    )
+    requested_with_parents = _include_allowed_ancestors(
+        requested_with_children,
         module_map,
         allowed_keys,
     )
@@ -242,7 +271,20 @@ def activate_modules(
     tenant.enabled_modules = sorted(current_modules)
 
     db.commit()
-    return {"success": True, "modules": tenant.enabled_modules}
+
+    # Provision tenant navigation/features for explicitly selected modules.
+    # The existing service is idempotent and does not enable unselected modules.
+    feature_result = activate_modules_for_tenant(
+        db,
+        tenant.id,
+        sorted(requested_keys),
+    )
+
+    return {
+        "success": True,
+        "modules": tenant.enabled_modules,
+        "features": feature_result,
+    }
 
 
 @router.get("/my-modules")
@@ -282,8 +324,16 @@ def get_my_modules(
     }
     enabled_keys.update(always_on_keys)
 
-    # Include required parent containers so children never become accidental
-    # top-level links when a parent was not separately selected.
+    # HR & Workforce children remain independently enabled. The helper is
+    # retained for compatibility and does not add child modules implicitly.
+    enabled_keys = _include_hr_workforce_children(
+        enabled_keys,
+        module_map,
+        allowed_keys,
+    )
+
+    # Include required parent containers so selected children remain nested.
+    # This adds ancestors only; it never enables sibling modules.
     enabled_keys = _include_allowed_ancestors(
         enabled_keys,
         module_map,
@@ -295,5 +345,11 @@ def get_my_modules(
         for key, module in module_map.items()
         if key in enabled_keys
     ]
+
+    # HR & Workforce navigation follows the tenant's enabled module catalogue.
+    # Executives and Managers must both see the regular HR & Workforce modules
+    # that are enabled for their tenant. Role-specific restrictions for
+    # Attendance Configure are applied by the sidebar and the individual
+    # configuration routes; do not hide regular HR modules here.
 
     return {"modules": _build_navigation_groups(selected_modules)}

@@ -9,6 +9,7 @@
 # # from app.models.master import ModuleMaster, FeatureMaster, CountryMaster, IndustryTemplate
 # # from app.models.industry import Industry, TenantIndustry
 # # from app.core.deps import get_current_user
+from app.services.tenant_onboarding_service import activate_modules_for_tenant
 # # from app.schemas.onboarding import (
 # #     BusinessRegionSchema, IndustrySchema, ModulesSchema,
 # #     BrandSchema, TeamAutomationSchema, LaunchWorkspaceResponse,
@@ -1512,6 +1513,7 @@ from app.models.master import (
     FeatureMaster,
     CountryMaster,
     IndustryTemplate,
+    IndustryTemplateModule,
 )
 from app.models.industry import Industry, TenantIndustry
 from app.core.deps import get_current_user
@@ -1602,13 +1604,21 @@ def get_active_industry_template(db: Session, industry_key: str):
     return template
 
 
-def get_template_module_keys(template) -> set[str]:
-    """All modules associated with a template are allowed; is_default marks defaults only."""
-    return {
-        item.module_key
-        for item in (template.modules or [])
-        if item.module_key
-    }
+def get_template_module_keys(db: Session, template) -> set[str]:
+    """Return every module associated with a template, regardless of is_default.
+
+    Query the association table directly so the industry allowlist does not
+    depend on a potentially stale or partially-loaded ORM relationship.
+    """
+    rows = (
+        db.query(IndustryTemplateModule.module_key)
+        .filter(
+            IndustryTemplateModule.template_id == template.id,
+            IndustryTemplateModule.module_key.isnot(None),
+        )
+        .all()
+    )
+    return {module_key for (module_key,) in rows if module_key}
 
 
 def expand_and_validate_modules(
@@ -1760,7 +1770,7 @@ def get_modules(
 
     if industry_key:
         template = get_active_industry_template(db, industry_key)
-        allowed_keys = get_template_module_keys(template)
+        allowed_keys = get_template_module_keys(db, template)
 
         if not allowed_keys:
             return []
@@ -2007,7 +2017,7 @@ def save_step_3(
     step2 = config.get("step2") or {}
     industry_key = step2.get("industry")
     template = get_active_industry_template(db, industry_key)
-    allowed_keys = get_template_module_keys(template)
+    allowed_keys = get_template_module_keys(db, template)
 
     selected_keys = expand_and_validate_modules(
         db,
@@ -2118,7 +2128,7 @@ def final_launch(
 
     industry_key = step2.get("industry")
     template = get_active_industry_template(db, industry_key)
-    allowed_keys = get_template_module_keys(template)
+    allowed_keys = get_template_module_keys(db, template)
 
     # Revalidate at launch; do not trust previously saved client-side selections.
     selected_keys = expand_and_validate_modules(
@@ -2210,6 +2220,9 @@ def final_launch(
     tenant.is_onboarded = True
     db.commit()
 
+    # Create tenant-specific navigation/features for the selected modules.
+    activate_modules_for_tenant(db, tenant.id, sorted(selected_keys))
+
     return LaunchWorkspaceResponse(
         status="success",
         message="Workspace launched successfully",
@@ -2292,7 +2305,7 @@ def get_my_modules(
         if not template:
             return {"modules": []}
 
-        allowed_keys = get_template_module_keys(template)
+        allowed_keys = get_template_module_keys(db, template)
         enabled_keys.intersection_update(allowed_keys)
 
         always_on = (
@@ -2406,7 +2419,7 @@ def get_industry_template(
 ):
     template = get_active_industry_template(db, industry_key)
 
-    allowed_module_keys = get_template_module_keys(template)
+    allowed_module_keys = get_template_module_keys(db, template)
 
     # Only active catalogue modules are exposed to onboarding UI. The template
     # may retain associations for planned/inactive modules, but those must not
@@ -2423,14 +2436,16 @@ def get_industry_template(
     )
     active_keys = {module.key for module in active_modules}
 
-    default_modules = [
-        item.module_key
-        for item in (template.modules or [])
-        if (
-            item.is_default
-            and item.module_key in active_keys
+    default_module_rows = (
+        db.query(IndustryTemplateModule.module_key)
+        .filter(
+            IndustryTemplateModule.template_id == template.id,
+            IndustryTemplateModule.is_default.is_(True),
+            IndustryTemplateModule.module_key.in_(active_keys),
         )
-    ]
+        .all()
+    ) if active_keys else []
+    default_modules = [module_key for (module_key,) in default_module_rows]
 
     pipeline_stages = [
         stage.name

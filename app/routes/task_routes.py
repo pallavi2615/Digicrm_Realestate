@@ -10,7 +10,8 @@
 # from app.core.deps import get_current_user
 # from app.core.permissions import require_feature_permission
 # from app.core.constants import SUPER_ADMIN_ROLE as SA_CONST        # ⭐
-# from app.services.audit_service import AuditService                # ⭐
+# from app.services.audit_service import AuditService
+from app.services.attendance_activity_session_service import record_crm_activity                # ⭐
 # from app.models.user import User
 # from app.models.task import Task, TaskAttachment
 # from app.schemas.task import (
@@ -834,6 +835,20 @@ def create_task(
         entity_obj=task, tenant_id=tenant_id, user=user, request=request,
     )
 
+    record_crm_activity(
+        db,
+        user=user,
+        module_name="tasks",
+        action_name="task_created",
+        description=f"Created task: {task.title}.",
+        event_reference=f"task:{task.id}:created",
+        metadata={
+            "task_id": task.id,
+            "lead_id": task.lead_id,
+            "assigned_to": task.assigned_to,
+        },
+    )
+
     db.commit()
     db.refresh(task)
     return task
@@ -873,6 +888,29 @@ def update_task(
         svc.log_updated_obj(
             entity_obj=task, tenant_id=task.tenant_id, user=user,
             changes=changes, request=request,
+        )
+        record_crm_activity(
+            db,
+            user=user,
+            module_name="tasks",
+            action_name=(
+                "task_completed"
+                if update_data.get("status") == "completed"
+                and before.get("status") != "completed"
+                else "task_updated"
+            ),
+            description=(
+                f"Completed task: {task.title}."
+                if update_data.get("status") == "completed"
+                and before.get("status") != "completed"
+                else f"Updated task: {task.title}."
+            ),
+            metadata={
+                "task_id": task.id,
+                "changed_fields": sorted(changes.keys()),
+                "old_status": before.get("status"),
+                "new_status": task.status,
+            },
         )
 
     db.commit()
